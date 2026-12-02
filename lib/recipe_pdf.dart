@@ -1,4 +1,6 @@
 import 'dart:typed_data';
+import 'dart:io' show File, Platform;
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -7,10 +9,10 @@ import 'cookbook.dart';
 import 'ingredient.dart';
 
 class RecipePdf {
-  static Future<Uint8List> generate(Recipe recipe, PdfPageFormat format, {int? servings, String units = 'Original', bool notes = true, bool classic = false}) async {
+  static Future<Uint8List> generate(Recipe recipe, PdfPageFormat format, {int? servings, String units = 'Original', bool notes = true, bool classic = false, int accentColor = 0xff42654b, double fontSize = 11, bool details = true, Uint8List? photo}) async {
     final target = servings ?? recipe.servings;
-    final accent = classic ? PdfColors.black : PdfColor.fromInt(0xff42654b);
-    final doc = pw.Document();
+    final accent = classic ? PdfColors.black : PdfColor.fromInt(accentColor);
+    final doc = pw.Document(theme: pw.ThemeData(defaultTextStyle: pw.TextStyle(fontSize: fontSize)));
     pw.Widget heading(String text) => pw.Padding(padding: const pw.EdgeInsets.only(top: 10, bottom: 5), child: pw.Text(text, style: pw.TextStyle(color: accent, fontSize: 13, fontWeight: pw.FontWeight.bold)));
     // Built-in PDF fonts support Latin text; normalize common recipe fractions.
     String safe(String text) {
@@ -27,7 +29,8 @@ class RecipePdf {
       build: (_) => [
         pw.Text(safe(recipe.title), style: pw.TextStyle(fontSize: 21, color: accent, fontWeight: pw.FontWeight.bold)),
         pw.SizedBox(height: 6),
-        pw.Text(safe([if (recipe.category.isNotEmpty) recipe.category, if (target > 0) '$target servings', if (recipe.prepMinutes > 0) 'Prep: ${recipe.prepMinutes} min', if (recipe.cookMinutes > 0) 'Cook: ${recipe.cookMinutes} min'].join(' | '))),
+        if (photo != null) pw.Container(height: 90, child: pw.Image(pw.MemoryImage(photo), fit: pw.BoxFit.contain)),
+        if (details) pw.Text(safe([if (recipe.category.isNotEmpty) recipe.category, if (target > 0) '$target servings', if (recipe.prepMinutes > 0) 'Prep: ${recipe.prepMinutes} min', if (recipe.cookMinutes > 0) 'Cook: ${recipe.cookMinutes} min'].join(' | '))),
         if (target != recipe.servings || units != 'Original') pw.Text('Adjusted ingredients; review instructions and unrecognized amounts before cooking.', style: const pw.TextStyle(fontSize: 9)),
         heading('Ingredients'),
         for (final line in recipe.ingredients) pw.Padding(padding: const pw.EdgeInsets.only(bottom: 3), child: pw.Text('- ${safe(Ingredient.parse(line).display(recipe.servings, target, metric: units == 'Metric', us: units == 'US'))}')),
@@ -54,15 +57,55 @@ class _RecipePdfScreenState extends State<RecipePdfScreen> {
     'A4': PdfPageFormat.a4,
   };
   String size = '5 x 7 in', units = 'Original';
-  bool notes = true, classic = false;
+  bool notes = true, classic = false, landscape = false, details = true;
+  double width = 5, height = 7, fontSize = 11;
+  int accentColor = 0xff42654b;
+  Uint8List? photo;
+  PdfPageFormat get format {
+    final base = size == 'Custom' ? PdfPageFormat(width * 72, height * 72) : formats[size]!;
+    return landscape ? base.landscape : base.portrait;
+  }
+  Future<Uint8List> generate() => RecipePdf.generate(widget.recipe, format, servings: servings, units: units, notes: notes, classic: classic, accentColor: accentColor, fontSize: fontSize, details: details, photo: photo);
+  Future<void> pickPhoto() async {
+    try {
+      final file = await openFile(acceptedTypeGroups: [const XTypeGroup(label: 'Images', extensions: ['jpg','jpeg','png'])]);
+      if (file == null) return;
+      if (await file.length() > 10 * 1024 * 1024) throw const FormatException('Image exceeds 10 MB');
+      final bytes = await file.readAsBytes();
+      if (mounted) setState(() => photo = bytes);
+    } catch (_) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to load photo. Choose a JPEG or PNG under 10 MB.'))); }
+  }
+  Future<void> savePdf() async {
+    try {
+      final bytes = await generate();
+      final location = await getSaveLocation(suggestedName: 'recipe-card.pdf', acceptedTypeGroups: [const XTypeGroup(label: 'PDF', extensions: ['pdf'])]);
+      if (location == null) return;
+      await File(location.path).writeAsBytes(bytes, flush: true);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('PDF saved.')));
+    } catch (_) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to save directly. Try the share or print option.'))); }
+  }
   late int servings = widget.recipe.servings;
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Recipe card')),
     body: Column(children: [
       Padding(padding: const EdgeInsets.all(12), child: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        DropdownButton<String>(value: size, items: [for (final name in formats.keys) DropdownMenuItem(value: name, child: Text(name))], onChanged: (v) => setState(() => size = v!)),
+        DropdownButton<String>(value: size, items: [for (final name in [...formats.keys, 'Custom']) DropdownMenuItem(value: name, child: Text(name))], onChanged: (v) => setState(() => size = v!)),
         DropdownButton<String>(value: units, items: [for (final name in ['Original','Metric','US']) DropdownMenuItem(value: name, child: Text(name))], onChanged: (v) => setState(() => units = v!)),
+        if (size == 'Custom') ...[
+          Text('Width: ${width.toStringAsFixed(1)} in'),
+          SizedBox(width: 140, child: Slider(value: width, min: 3, max: 16, divisions: 130, onChanged: (v) => setState(() => width = v))),
+          Text('Height: ${height.toStringAsFixed(1)} in'),
+          SizedBox(width: 140, child: Slider(value: height, min: 3, max: 20, divisions: 170, onChanged: (v) => setState(() => height = v))),
+        ],
+        FilterChip(label: const Text('Landscape'), selected: landscape, onSelected: (v) => setState(() => landscape = v)),
+        FilterChip(label: const Text('Recipe details'), selected: details, onSelected: (v) => setState(() => details = v)),
+        DropdownButton<int>(value: accentColor, items: const [DropdownMenuItem(value: 0xff42654b, child: Text('Sage')), DropdownMenuItem(value: 0xff9a5038, child: Text('Terracotta')), DropdownMenuItem(value: 0xff345d75, child: Text('Blue'))], onChanged: (v) => setState(() => accentColor = v!)),
+        Text('Text: ${fontSize.toInt()} pt'),
+        SizedBox(width: 120, child: Slider(value: fontSize, min: 9, max: 15, divisions: 6, onChanged: (v) => setState(() => fontSize = v))),
+        TextButton(onPressed: pickPhoto, child: const Text('Add photo')),
+        if (photo != null) TextButton(onPressed: () => setState(() => photo = null), child: const Text('Remove photo')),
+        if (Platform.isWindows) TextButton(onPressed: savePdf, child: const Text('Save PDF')),
         FilterChip(label: const Text('Include notes'), selected: notes, onSelected: (v) => setState(() => notes = v)),
         FilterChip(label: const Text('Ink saver'), selected: classic, onSelected: (v) => setState(() => classic = v)),
         if (widget.recipe.servings > 0) ...[
@@ -72,13 +115,13 @@ class _RecipePdfScreenState extends State<RecipePdfScreen> {
         ],
       ])),
       Expanded(child: PdfPreview(
-        key: ValueKey('$size/$units/$notes/$classic/$servings'),
-        initialPageFormat: formats[size]!,
+        key: ValueKey('$size/$units/$notes/$classic/$servings/$width/$height/$landscape/$details/$accentColor/$fontSize/${photo.hashCode}'),
+        initialPageFormat: format,
         canChangePageFormat: false,
         canChangeOrientation: false,
         canDebug: false,
         pdfFileName: 'recipe-card.pdf',
-        build: (_) => RecipePdf.generate(widget.recipe, formats[size]!, servings: servings, units: units, notes: notes, classic: classic),
+        build: (_) => generate(),
       )),
     ]),
   );
