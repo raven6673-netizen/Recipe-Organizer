@@ -1,12 +1,13 @@
 name: recipe_organizer
 description: Offline-first household cookbook.
 publish_to: none
-version: 0.0.2+2
+version: 0.1.0-dev.1+3
 environment:
   sdk: '>=3.5.0 <4.0.0'
 dependencies:
   flutter:
     sdk: flutter
+  shared_preferences: 2.5.3
 dev_dependencies:
   flutter_test:
     sdk: flutter
