@@ -7,6 +7,9 @@ on:
       - 'test/**'
       - 'pubspec.yaml'
       - '.github/workflows/virtual-builds.yml'
+concurrency:
+  group: virtual-builds-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -26,18 +29,34 @@ jobs:
         with:
           channel: stable
           flutter-version: '3.38.5'
+          cache: true
       - uses: actions/setup-java@v4
         if: matrix.platform == 'android'
         with:
           distribution: temurin
           java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        if: matrix.platform == 'android'
       - name: Generate missing platform runner
         run: flutter create --platforms=${{ matrix.platform }} --org com.recipeorganizer --project-name recipe_organizer .
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
-      - if: matrix.platform == 'android'
-        run: flutter build apk --debug
+      - name: Build Android APK with bounded rate-limit retry
+        if: matrix.platform == 'android'
+        shell: bash
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            if flutter build apk --debug 2>&1 | tee android-build.log; then
+              exit 0
+            fi
+            if ! grep -Eq '429.*Too Many Requests|status code 429' android-build.log || [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep "$((attempt * 90))"
+          done
+          exit 1
       - if: matrix.platform == 'windows'
         run: flutter build windows --debug
       - uses: actions/upload-artifact@v4
