@@ -1,14 +1,33 @@
+import 'package:sqlite3/sqlite3.dart';
+import 'package:recipe_organizer/recipe_database.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:recipe_organizer/cookbook.dart';
 
 void main() {
+  setUp(() { RecipeStore.testDatabase = RecipeDatabase(sqlite3.openInMemory()); });
+  tearDown(() { RecipeStore.testDatabase?.close(); RecipeStore.testDatabase = null; });
   test('Legacy recipe retains original ingredients and receives metadata defaults', () {
     final recipe = Recipe.fromJson({'id': 'old', 'title': 'Bread', 'ingredients': ['1/2 cup flour'], 'steps': ['Mix'], 'favorite': false});
     expect(recipe.ingredients, ['1/2 cup flour']);
     expect(recipe.servings, 0);
     expect(recipe.notes, isEmpty);
     expect(recipe.toggleFavorite().ingredients, recipe.ingredients);
+  });
+  test('Migration is idempotent and deleted recipes can be restored', () async {
+    final db = RecipeStore.testDatabase!;
+    const raw = '[{"id":"old","title":"Bread","ingredients":["1/2 cup flour"],"steps":["Mix"],"favorite":false}]';
+    db.migrate(raw);
+    db.migrate(raw);
+    final store = RecipeStore();
+    expect((await store.load()).single.id, 'old');
+    expect(db.db.select('SELECT quantity FROM ingredients').single['quantity'], 0.5);
+    await store.save([]);
+    expect(await store.load(), isEmpty);
+    expect((await store.load(deleted: true)).single.id, 'old');
+    await store.restore('old');
+    expect((await store.load()).single.ingredients, ['1/2 cup flour']);
+    expect(db.db.select('PRAGMA integrity_check').single.values.single, 'ok');
   });
   TestWidgetsFlutterBinding.ensureInitialized();
   test('Recipe store round trips ingredients, steps and favorites', () async {
