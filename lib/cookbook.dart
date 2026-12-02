@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'ingredient.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -89,7 +90,7 @@ class _CookbookState extends State<Cookbook> {
       for (final r in visible) Card(child: ListTile(
         title: Text(r.title), subtitle: Text('${r.ingredients.length} ingredients · ${r.steps.length} steps'),
         onTap: busy ? null : () => edit(r),
-        trailing: Row(mainAxisSize: MainAxisSize.min, children: [IconButton(tooltip: 'Delete recipe', onPressed: busy ? null : () => remove(r), icon: const Icon(Icons.delete_outline)), IconButton(tooltip: 'Toggle favorite', onPressed: busy ? null : () => persist([for (final item in recipes) item.id == r.id ? item.toggleFavorite() : item]), icon: Icon(r.favorite ? Icons.favorite : Icons.favorite_border))]),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [IconButton(tooltip: 'Scale recipe', onPressed: busy ? null : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecipeScale(recipe: r))), icon: const Icon(Icons.calculate_outlined)), IconButton(tooltip: 'Delete recipe', onPressed: busy ? null : () => remove(r), icon: const Icon(Icons.delete_outline)), IconButton(tooltip: 'Toggle favorite', onPressed: busy ? null : () => persist([for (final item in recipes) item.id == r.id ? item.toggleFavorite() : item]), icon: Icon(r.favorite ? Icons.favorite : Icons.favorite_border))]),
       )),
     ]);
   }
@@ -133,5 +134,34 @@ class _RecipeEditorState extends State<RecipeEditor> {
         Navigator.pop(context, Recipe(id: widget.recipe?.id ?? DateTime.now().microsecondsSinceEpoch.toString(), title: title.text.trim(), ingredients: lines(ingredients.text), steps: lines(steps.text), favorite: widget.recipe?.favorite ?? false, servings: int.parse(servings.text), prepMinutes: int.parse(prep.text), cookMinutes: int.parse(cook.text), category: category.text.trim(), notes: notes.text.trim()));
       }, child: const Text('Save recipe')),
     ]))),
+  );
+}
+
+class RecipeScale extends StatefulWidget {
+  const RecipeScale({super.key, required this.recipe});
+  final Recipe recipe;
+  @override
+  State<RecipeScale> createState() => _RecipeScaleState();
+}
+class _RecipeScaleState extends State<RecipeScale> {
+  late int target = widget.recipe.servings;
+  String units = 'Original';
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.recipe.title)),
+    body: ListView(padding: const EdgeInsets.all(20), children: [
+      const Text('Preview only — original recipe is unchanged.'),
+      if (widget.recipe.servings <= 0) const Text('Set the original serving count in the recipe editor to enable scaling.') else ...[
+        Row(children: [
+          IconButton(onPressed: target > 1 ? () => setState(() => target--) : null, icon: const Icon(Icons.remove)),
+          Text('$target servings'),
+          IconButton(onPressed: target < 10000 ? () => setState(() => target++) : null, icon: const Icon(Icons.add)),
+          TextButton(onPressed: () => setState(() { target = widget.recipe.servings; units = 'Original'; }), child: const Text('Reset')),
+        ]),
+        Wrap(spacing: 8, children: [for (final option in ['Original', 'Metric', 'US']) ChoiceChip(label: Text(option), selected: units == option, onSelected: (_) => setState(() => units = option))]),
+      ],
+      const Text('Ingredients (unrecognized amounts remain unchanged)'),
+      for (final line in widget.recipe.ingredients) ListTile(title: Text(Ingredient.parse(line).display(widget.recipe.servings, target, metric: units == 'Metric', us: units == 'US'))),
+    ]),
   );
 }
