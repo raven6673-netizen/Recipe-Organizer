@@ -1,6 +1,5 @@
 # Development handoff
-Approved requirements are in README.md. Initial Flutter navigation scaffold only; no functional recipe or pantry module yet.
-Next: verify CI; generate and commit Android and Windows platform runners using Flutter tooling; pin SDK and dependencies; implement recipe schema, migrations and repository tests before UI editing.
+Approved requirements are in README.md. Android/Windows foundation, offline cookbook, ingredient scaling, SQLite recovery and customizable PDF cards implemented. Both CI workflows passed on 2464ba7 (PDF defaults). Photo persistence, PDF integration and regression tests committed through 832a8a4; CI not yet verified. Photos are bounded to 10 MB and stored as base64 in existing SQLite JSON payloads; consider separate blob storage before large-library or sync rollout. Next: verify exact latest revision, add PDF preference tests and offline Unicode fonts, then source-preserving recipe import with manual review. Physical testing remains deferred.
 Cloud: proposed Supabase; enforce row-level household membership and private storage, transactional inventory operations, offline outbox and conflict recovery. No live backend provisioned.
 AI: capability-based provider adapters, official subscription sign-in only after provider-specific terms and supported authentication are verified; optional API keys, Ollama and custom endpoints. Never embed shared secrets. No AI integration verified.
 Release: signed APK and Windows installer; validate signatures and version before update. No signing or store accounts configured.
