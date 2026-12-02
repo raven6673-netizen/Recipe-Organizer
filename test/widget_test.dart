@@ -12,9 +12,12 @@ void main() {
   });
 
   testWidgets('Wide layout uses desktop navigation', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(1280, 800));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const RecipeOrganizer());
+    expect(MediaQuery.sizeOf(tester.element(find.byType(KitchenHome))).width, 1280);
     expect(find.byType(NavigationRail), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
     await tester.tap(find.descendant(of: find.byType(NavigationRail), matching: find.text('Recipes')));
