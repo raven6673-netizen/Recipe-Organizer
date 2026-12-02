@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'cookbook.dart';
 
 void main() => runApp(const RecipeOrganizer());
 
@@ -45,8 +46,9 @@ class _KitchenHomeState extends State<KitchenHome> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(selected == 0 ? "What's cooking?" : labels[selected], style: theme.textTheme.headlineMedium),
           const SizedBox(height: 8),
-          Text(selected == 0 ? 'Good food, good company.' : 'This module is not implemented yet.'),
+          Text(selected == 0 ? 'Good food, good company.' : selected == 1 ? 'Your personal cookbook' : 'This module is not implemented yet.'),
           const SizedBox(height: 24),
+          if (selected == 1) const Cookbook(),
           if (selected == 0) ...[
             Card(color: theme.colorScheme.primaryContainer, child: Padding(
               padding: const EdgeInsets.all(24),
