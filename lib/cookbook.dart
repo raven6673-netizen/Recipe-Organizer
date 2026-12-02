@@ -1,0 +1,120 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class Recipe {
+  const Recipe({required this.id, required this.title, required this.ingredients, required this.steps, this.favorite = false});
+  final String id, title;
+  final List<String> ingredients, steps;
+  final bool favorite;
+  Map<String, Object> toJson() => {'id': id, 'title': title, 'ingredients': ingredients, 'steps': steps, 'favorite': favorite};
+  factory Recipe.fromJson(Map<String, dynamic> json) => Recipe(id: json['id'] as String, title: json['title'] as String, ingredients: List<String>.from(json['ingredients'] as List), steps: List<String>.from(json['steps'] as List), favorite: json['favorite'] as bool);
+  Recipe toggleFavorite() => Recipe(id: id, title: title, ingredients: ingredients, steps: steps, favorite: !favorite);
+}
+
+class RecipeStore {
+  static const key = 'cookbook_v1';
+  Future<List<Recipe>> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(key);
+    if (raw == null) return [];
+    return (jsonDecode(raw) as List).map((e) => Recipe.fromJson(Map<String, dynamic>.from(e as Map))).toList();
+  }
+  Future<void> save(List<Recipe> recipes) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setString(key, jsonEncode(recipes.map((r) => r.toJson()).toList()))) {
+      throw StateError('Recipe save failed');
+    }
+  }
+}
+
+class Cookbook extends StatefulWidget {
+  const Cookbook({super.key});
+  @override
+  State<Cookbook> createState() => _CookbookState();
+}
+
+class _CookbookState extends State<Cookbook> {
+  final store = RecipeStore();
+  List<Recipe> recipes = [];
+  String query = '';
+  bool loading = true, busy = false, failed = false, favoritesOnly = false;
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+  Future<void> load() async {
+    try {
+      final result = await store.load();
+      if (mounted) setState(() { recipes = result; loading = false; failed = false; });
+    } catch (_) {
+      if (mounted) setState(() { loading = false; failed = true; });
+    }
+  }
+  Future<void> persist(List<Recipe> next) async {
+    if (busy || failed) return;
+    setState(() => busy = true);
+    try {
+      await store.save(next);
+      if (mounted) setState(() => recipes = next);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to save recipes. Please retry.')));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+  Future<void> edit([Recipe? old]) async {
+    final result = await Navigator.of(context).push<Recipe>(MaterialPageRoute(builder: (_) => RecipeEditor(recipe: old)));
+    if (!mounted || result == null) return;
+    await persist([for (final r in recipes) if (r.id != result.id) r, result]);
+  }
+  @override
+  Widget build(BuildContext context) {
+    if (loading) return const Center(child: CircularProgressIndicator());
+    if (failed) return Column(children: [const Text('Unable to read your cookbook. Existing data has not been replaced.'), TextButton(onPressed: load, child: const Text('Retry'))]);
+    final visible = recipes.where((r) => (!favoritesOnly || r.favorite) && (r.title.toLowerCase().contains(query.toLowerCase()) || r.ingredients.any((i) => i.toLowerCase().contains(query.toLowerCase()))));
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      FilledButton.icon(onPressed: busy ? null : () => edit(), icon: const Icon(Icons.add), label: const Text('New recipe')),
+      const SizedBox(height: 16),
+      TextField(decoration: const InputDecoration(labelText: 'Search recipes', prefixIcon: Icon(Icons.search)), onChanged: (v) => setState(() => query = v)),
+      FilterChip(label: const Text('Favorites'), selected: favoritesOnly, onSelected: (v) => setState(() => favoritesOnly = v)),
+      if (visible.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('No recipes found. Add a family favorite to get started.')),
+      for (final r in visible) Card(child: ListTile(
+        title: Text(r.title), subtitle: Text('${r.ingredients.length} ingredients · ${r.steps.length} steps'),
+        onTap: busy ? null : () => edit(r),
+        trailing: IconButton(tooltip: 'Toggle favorite', onPressed: busy ? null : () => persist([for (final item in recipes) item.id == r.id ? item.toggleFavorite() : item]), icon: Icon(r.favorite ? Icons.favorite : Icons.favorite_border)),
+      )),
+    ]);
+  }
+}
+
+class RecipeEditor extends StatefulWidget {
+  const RecipeEditor({super.key, this.recipe});
+  final Recipe? recipe;
+  @override
+  State<RecipeEditor> createState() => _RecipeEditorState();
+}
+class _RecipeEditorState extends State<RecipeEditor> {
+  final form = GlobalKey<FormState>();
+  late final title = TextEditingController(text: widget.recipe?.title);
+  late final ingredients = TextEditingController(text: widget.recipe?.ingredients.join('\n'));
+  late final steps = TextEditingController(text: widget.recipe?.steps.join('\n'));
+  List<String> lines(String value) => value.split('\n').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+  @override
+  void dispose() { title.dispose(); ingredients.dispose(); steps.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.recipe == null ? 'New recipe' : 'Edit recipe')),
+    body: SingleChildScrollView(padding: const EdgeInsets.all(24), child: Form(key: form, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      TextFormField(controller: title, decoration: const InputDecoration(labelText: 'Recipe name'), validator: (v) => (v ?? '').trim().isEmpty ? 'Enter a recipe name' : null),
+      TextFormField(controller: ingredients, decoration: const InputDecoration(labelText: 'Ingredients (one per line)'), minLines: 4, maxLines: 12),
+      TextFormField(controller: steps, decoration: const InputDecoration(labelText: 'Instructions (one step per line)'), minLines: 4, maxLines: 12),
+      const SizedBox(height: 24),
+      FilledButton(onPressed: () {
+        if (!form.currentState!.validate()) return;
+        Navigator.pop(context, Recipe(id: widget.recipe?.id ?? DateTime.now().microsecondsSinceEpoch.toString(), title: title.text.trim(), ingredients: lines(ingredients.text), steps: lines(steps.text), favorite: widget.recipe?.favorite ?? false));
+      }, child: const Text('Save recipe')),
+    ]))),
+  );
+}
