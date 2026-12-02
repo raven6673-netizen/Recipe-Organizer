@@ -1,4 +1,7 @@
-import 'dart:convert';
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
+import 'package:sqlite3/sqlite3.dart';
+import 'recipe_database.dart';
 import 'ingredient.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -17,18 +20,33 @@ class Recipe {
 
 class RecipeStore {
   static const key = 'cookbook_v1';
-  Future<List<Recipe>> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(key);
-    if (raw == null) return [];
-    return (jsonDecode(raw) as List).map((e) => Recipe.fromJson(Map<String, dynamic>.from(e as Map))).toList();
-  }
-  Future<void> save(List<Recipe> recipes) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!await prefs.setString(key, jsonEncode(recipes.map((r) => r.toJson()).toList()))) {
-      throw StateError('Recipe save failed');
+  static RecipeDatabase? testDatabase;
+  static Future<RecipeDatabase>? _opening;
+  Future<RecipeDatabase> database() async {
+    if (testDatabase != null) return testDatabase!;
+    try {
+      return await (_opening ??= _open());
+    } catch (_) {
+      _opening = null;
+      rethrow;
     }
   }
+  Future<RecipeDatabase> _open() async {
+    final dir = await getApplicationSupportDirectory();
+    await dir.create(recursive: true);
+    final db = RecipeDatabase(sqlite3.open('${dir.path}${Platform.pathSeparator}cookbook.sqlite'));
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      db.migrate(prefs.getString(key));
+      return db;
+    } catch (_) {
+      db.close();
+      rethrow;
+    }
+  }
+  Future<List<Recipe>> load({bool deleted = false}) async => (await database()).load(deleted: deleted).map(Recipe.fromJson).toList();
+  Future<void> save(List<Recipe> recipes) async => (await database()).save(recipes.map((r) => r.toJson()).toList());
+  Future<void> restore(String id) async => (await database()).restore(id);
 }
 
 class Cookbook extends StatefulWidget {
@@ -72,6 +90,23 @@ class _CookbookState extends State<Cookbook> {
     if (!mounted || result == null) return;
     await persist([for (final r in recipes) if (r.id != result.id) r, result]);
   }
+  Future<void> recover() async {
+    setState(() => busy = true);
+    try {
+      final deleted = await store.load(deleted: true);
+      if (!mounted) return;
+      final id = await showDialog<String>(context: context, builder: (context) => SimpleDialog(title: const Text('Recently deleted'), children: [
+        if (deleted.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No deleted recipes')),
+        for (final recipe in deleted) SimpleDialogOption(onPressed: () => Navigator.pop(context, recipe.id), child: Text('Restore ${recipe.title}')),
+        SimpleDialogOption(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+      ]));
+      if (id != null) { await store.restore(id); await load(); }
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to recover recipe.')));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
   Future<void> remove(Recipe recipe) async {
     final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(title: const Text('Delete recipe?'), content: Text('Remove ${recipe.title} from this cookbook?'), actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete'))]));
     if (mounted && confirmed == true) await persist(recipes.where((r) => r.id != recipe.id).toList());
@@ -83,6 +118,7 @@ class _CookbookState extends State<Cookbook> {
     final visible = recipes.where((r) => (!favoritesOnly || r.favorite) && (r.title.toLowerCase().contains(query.toLowerCase()) || r.ingredients.any((i) => i.toLowerCase().contains(query.toLowerCase()))));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       FilledButton.icon(onPressed: busy ? null : () => edit(), icon: const Icon(Icons.add), label: const Text('New recipe')),
+      TextButton(onPressed: busy ? null : recover, child: const Text('Recently deleted')),
       const SizedBox(height: 16),
       TextField(decoration: const InputDecoration(labelText: 'Search recipes', prefixIcon: Icon(Icons.search)), onChanged: (v) => setState(() => query = v)),
       FilterChip(label: const Text('Favorites'), selected: favoritesOnly, onSelected: (v) => setState(() => favoritesOnly = v)),
