@@ -35,6 +35,7 @@ void main() {
     expect(recipe.notes, isEmpty);
     expect(recipe.photoBase64, isEmpty);
     expect(recipe.originalSource, isEmpty);
+    expect(recipe.sourceImageBase64, isEmpty);
     expect(recipe.toggleFavorite().ingredients, recipe.ingredients);
   });
   test('Migration is idempotent and deleted recipes can be restored', () async {
@@ -51,6 +52,17 @@ void main() {
     await store.restore('old');
     expect((await store.load()).single.ingredients, ['1/2 cup flour']);
     expect(db.db.select('PRAGMA integrity_check').single.values.single, 'ok');
+  });
+  test('Original scan remains separate from recipe photo through recovery', () async {
+    final store = RecipeStore();
+    const recipe = Recipe(id: 'scan', title: 'Bread', ingredients: ['Flour'], steps: ['Mix'], photoBase64: 'AQID', sourceImageBase64: 'BAUG');
+    await store.save([recipe.toggleFavorite()]);
+    final saved = (await store.load()).single;
+    expect(saved.photoBase64, 'AQID');
+    expect(saved.sourceImageBase64, 'BAUG');
+    await store.save([]);
+    await store.restore('scan');
+    expect((await store.load()).single.sourceImageBase64, 'BAUG');
   });
   test('Photo payload survives favorites, storage and recovery', () async {
     final store = RecipeStore();
