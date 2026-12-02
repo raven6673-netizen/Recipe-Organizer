@@ -1,0 +1,13 @@
+.dart_tool/
+.flutter-plugins*
+build/
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.pfx
+key.properties
+local.properties
+*.sqlite
+*.db
