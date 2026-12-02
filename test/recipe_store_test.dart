@@ -64,6 +64,20 @@ void main() {
     await store.restore('scan');
     expect((await store.load()).single.sourceImageBase64, 'BAUG');
   });
+  test('PDF attachment validates header and preserves bytes through recovery', () async {
+    final bytes = utf8.encode('%PDF-1.4\n%%EOF');
+    final encoded = RecipePdfSource.encode(bytes);
+    expect(base64Decode(encoded), bytes);
+    expect(() => RecipePdfSource.encode([1, 2, 3]), throwsFormatException);
+    expect(() => RecipePdfSource.encode(List.filled(10 * 1024 * 1024 + 1, 0)), throwsFormatException);
+    final store = RecipeStore();
+    final recipe = Recipe(id: 'pdf', title: 'Bread', ingredients: ['Flour'], steps: ['Mix'], sourcePdfBase64: encoded);
+    await store.save([recipe.toggleFavorite()]);
+    expect((await store.load()).single.sourcePdfBase64, encoded);
+    await store.save([]);
+    await store.restore('pdf');
+    expect((await store.load()).single.sourcePdfBase64, encoded);
+  });
   test('Photo payload survives favorites, storage and recovery', () async {
     final store = RecipeStore();
     const recipe = Recipe(id: 'photo', title: 'Bread', ingredients: ['Flour'], steps: ['Mix'], photoBase64: 'AQID');
