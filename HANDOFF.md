@@ -4,3 +4,6 @@ Cloud: proposed Supabase; enforce row-level household membership and private sto
 AI: capability-based provider adapters, official subscription sign-in only after provider-specific terms and supported authentication are verified; optional API keys, Ollama and custom endpoints. Never embed shared secrets. No AI integration verified.
 Release: signed APK and Windows installer; validate signatures and version before update. No signing or store accounts configured.
 Do not claim tests or builds passed without evidence. No license chosen yet; obtain owner approval before adding one.
+
+## Latest import progress
+Both workflows passed on 40cbfda (foundation #64, virtual #59), including Android camera and printed OCR. PDF attachment preservation added in 8206aaf with regression tests in d8a9069. PDF header and 10 MB size checks are not full PDF validation. Automatic PDF text extraction and viewing/export remain unimplemented; users can manually transcribe or paste text. Verify CI on latest revision before adding a cross-platform PDF extraction dependency. Physical testing pending.
