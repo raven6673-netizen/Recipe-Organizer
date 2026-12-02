@@ -12,15 +12,26 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class Recipe {
-  const Recipe({required this.id, required this.title, required this.ingredients, required this.steps, this.favorite = false, this.servings = 0, this.prepMinutes = 0, this.cookMinutes = 0, this.category = '', this.notes = '', this.photoBase64 = '', this.originalSource = '', this.sourceImageBase64 = ''});
+  const Recipe({required this.id, required this.title, required this.ingredients, required this.steps, this.favorite = false, this.servings = 0, this.prepMinutes = 0, this.cookMinutes = 0, this.category = '', this.notes = '', this.photoBase64 = '', this.originalSource = '', this.sourceImageBase64 = '', this.sourcePdfBase64 = ''});
   final String id, title;
   final List<String> ingredients, steps;
   final bool favorite;
   final int servings, prepMinutes, cookMinutes;
-  final String category, notes, photoBase64, originalSource, sourceImageBase64;
-  Map<String, Object> toJson() => {'id': id, 'title': title, 'ingredients': ingredients, 'steps': steps, 'favorite': favorite, 'servings': servings, 'prepMinutes': prepMinutes, 'cookMinutes': cookMinutes, 'category': category, 'notes': notes, 'photoBase64': photoBase64, 'originalSource': originalSource, 'sourceImageBase64': sourceImageBase64};
-  factory Recipe.fromJson(Map<String, dynamic> json) => Recipe(id: json['id'] as String, title: json['title'] as String, ingredients: List<String>.from(json['ingredients'] as List), steps: List<String>.from(json['steps'] as List), favorite: json['favorite'] as bool, servings: json['servings'] as int? ?? 0, prepMinutes: json['prepMinutes'] as int? ?? 0, cookMinutes: json['cookMinutes'] as int? ?? 0, category: json['category'] as String? ?? '', notes: json['notes'] as String? ?? '', photoBase64: json['photoBase64'] as String? ?? '', originalSource: json['originalSource'] as String? ?? '', sourceImageBase64: json['sourceImageBase64'] as String? ?? '');
-  Recipe toggleFavorite() => Recipe(id: id, title: title, ingredients: ingredients, steps: steps, favorite: !favorite, servings: servings, prepMinutes: prepMinutes, cookMinutes: cookMinutes, category: category, notes: notes, photoBase64: photoBase64, originalSource: originalSource, sourceImageBase64: sourceImageBase64);
+  final String category, notes, photoBase64, originalSource, sourceImageBase64, sourcePdfBase64;
+  Map<String, Object> toJson() => {'id': id, 'title': title, 'ingredients': ingredients, 'steps': steps, 'favorite': favorite, 'servings': servings, 'prepMinutes': prepMinutes, 'cookMinutes': cookMinutes, 'category': category, 'notes': notes, 'photoBase64': photoBase64, 'originalSource': originalSource, 'sourceImageBase64': sourceImageBase64, 'sourcePdfBase64': sourcePdfBase64};
+  factory Recipe.fromJson(Map<String, dynamic> json) => Recipe(id: json['id'] as String, title: json['title'] as String, ingredients: List<String>.from(json['ingredients'] as List), steps: List<String>.from(json['steps'] as List), favorite: json['favorite'] as bool, servings: json['servings'] as int? ?? 0, prepMinutes: json['prepMinutes'] as int? ?? 0, cookMinutes: json['cookMinutes'] as int? ?? 0, category: json['category'] as String? ?? '', notes: json['notes'] as String? ?? '', photoBase64: json['photoBase64'] as String? ?? '', originalSource: json['originalSource'] as String? ?? '', sourceImageBase64: json['sourceImageBase64'] as String? ?? '', sourcePdfBase64: json['sourcePdfBase64'] as String? ?? '');
+  Recipe toggleFavorite() => Recipe(id: id, title: title, ingredients: ingredients, steps: steps, favorite: !favorite, servings: servings, prepMinutes: prepMinutes, cookMinutes: cookMinutes, category: category, notes: notes, photoBase64: photoBase64, originalSource: originalSource, sourceImageBase64: sourceImageBase64, sourcePdfBase64: sourcePdfBase64);
+}
+
+class RecipePdfSource {
+  static String encode(List<int> bytes) {
+    const header = [37, 80, 68, 70, 45];
+    if (bytes.length < header.length || bytes.length > 10 * 1024 * 1024 ||
+        List.generate(header.length, (i) => bytes[i] == header[i]).contains(false)) {
+      throw const FormatException('Invalid PDF header or size');
+    }
+    return base64Encode(bytes);
+  }
 }
 
 class RecipeTextDraft {
@@ -203,6 +214,22 @@ class _RecipeEditorState extends State<RecipeEditor> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Choose a readable image under 10 MB.')));
     }
   }
+  late String sourcePdfBase64 = widget.recipe?.sourcePdfBase64 ?? '';
+  static const maxPdfBytes = 10 * 1024 * 1024;
+  Future<void> attachPdf() async {
+    try {
+      final file = await openFile(acceptedTypeGroups: [const XTypeGroup(label: 'PDF', extensions: ['pdf'], mimeTypes: ['application/pdf'])]);
+      if (file == null || !mounted) return;
+      if (await file.length() > maxPdfBytes) throw const FormatException('PDF too large');
+      final bytes = await file.readAsBytes();
+      final encoded = RecipePdfSource.encode(bytes);
+      if (!mounted || sourcePdfBase64.isNotEmpty) return;
+      setState(() => sourcePdfBase64 = encoded);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Original PDF attached. Paste or transcribe its recipe text for review.')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Choose a PDF file under 10 MB.')));
+    }
+  }
   bool recognizing = false;
   Future<void> recognizeScan() async {
     if (recognizing || sourceImageBase64.isEmpty || widget.recipe?.originalSource.isNotEmpty == true) return;
@@ -310,6 +337,10 @@ class _RecipeEditorState extends State<RecipeEditor> {
         TextFormField(controller: source, decoration: const InputDecoration(labelText: 'Original recipe text (optional)', helperText: 'Paste the original text before transcribing ingredients and instructions.'), minLines: 3, maxLines: 8, maxLength: 100000),
       if (widget.recipe?.originalSource.isNotEmpty != true)
         TextButton(onPressed: importTextFile, child: const Text('Import text file')),
+      if (sourcePdfBase64.isEmpty)
+        TextButton(onPressed: attachPdf, child: const Text('Attach original PDF'))
+      else
+        const ListTile(leading: Icon(Icons.picture_as_pdf_outlined), title: Text('Original PDF attached'), subtitle: Text('Preserved with recipe; automatic text extraction is not yet available.')),
       TextButton(onPressed: extractSource, child: const Text('Extract ingredients and instructions')),
       numberField(servings, 'Servings (0 if unknown)'),
       numberField(prep, 'Preparation minutes'),
@@ -321,7 +352,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
       const SizedBox(height: 24),
       FilledButton(onPressed: () {
         if (!form.currentState!.validate()) return;
-        Navigator.pop(context, Recipe(id: widget.recipe?.id ?? DateTime.now().microsecondsSinceEpoch.toString(), title: title.text.trim(), ingredients: lines(ingredients.text), steps: lines(steps.text), favorite: widget.recipe?.favorite ?? false, servings: int.parse(servings.text), prepMinutes: int.parse(prep.text), cookMinutes: int.parse(cook.text), category: category.text.trim(), notes: notes.text.trim(), photoBase64: photoBase64, originalSource: widget.recipe?.originalSource.isNotEmpty == true ? widget.recipe!.originalSource : source.text, sourceImageBase64: sourceImageBase64));
+        Navigator.pop(context, Recipe(id: widget.recipe?.id ?? DateTime.now().microsecondsSinceEpoch.toString(), title: title.text.trim(), ingredients: lines(ingredients.text), steps: lines(steps.text), favorite: widget.recipe?.favorite ?? false, servings: int.parse(servings.text), prepMinutes: int.parse(prep.text), cookMinutes: int.parse(cook.text), category: category.text.trim(), notes: notes.text.trim(), photoBase64: photoBase64, originalSource: widget.recipe?.originalSource.isNotEmpty == true ? widget.recipe!.originalSource : source.text, sourceImageBase64: sourceImageBase64, sourcePdfBase64: sourcePdfBase64));
       }, child: const Text('Save recipe')),
     ]))),
   );
