@@ -1,9 +1,14 @@
+import 'package:sqlite3/sqlite3.dart';
+import 'package:recipe_organizer/recipe_database.dart';
+import 'package:recipe_organizer/cookbook.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:recipe_organizer/main.dart';
 
 void main() {
+  setUp(() { RecipeStore.testDatabase = RecipeDatabase(sqlite3.openInMemory()); });
+  tearDown(() { RecipeStore.testDatabase?.close(); RecipeStore.testDatabase = null; });
   setUp(() => SharedPreferences.setMockInitialValues({}));
   testWidgets('Mobile home opens and pantry navigation works', (tester) async {
     await tester.pumpWidget(const RecipeOrganizer());
