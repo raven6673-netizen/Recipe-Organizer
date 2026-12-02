@@ -190,9 +190,11 @@ class _RecipeEditorState extends State<RecipeEditor> {
       if (bytes.length > 10 * 1024 * 1024) throw const FormatException('Photo too large');
       final image = await decodeImageFromList(bytes);
       image.dispose();
-      if (mounted) setState(() {
-        if (sourceImage) { sourceImageBase64 = base64Encode(bytes); } else { photoBase64 = base64Encode(bytes); }
-      });
+      if (mounted) {
+        setState(() {
+          if (sourceImage) { sourceImageBase64 = base64Encode(bytes); } else { photoBase64 = base64Encode(bytes); }
+        });
+      }
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Choose a readable image under 10 MB.')));
     }
