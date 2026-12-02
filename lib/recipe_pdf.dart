@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'cookbook.dart';
 import 'ingredient.dart';
 
@@ -85,11 +86,58 @@ class _RecipePdfScreenState extends State<RecipePdfScreen> {
     } catch (_) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to save directly. Try the share or print option.'))); }
   }
   late int servings = widget.recipe.servings;
+  bool loadingPreferences = true;
+  @override
+  void initState() {
+    super.initState();
+    loadPreferences();
+  }
+  Future<void> loadPreferences() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      setState(() {
+        final savedSize = p.getString('pdf.size');
+        if (formats.containsKey(savedSize) || savedSize == 'Custom') size = savedSize!;
+        final savedUnits = p.getString('pdf.units');
+        if (['Original','Metric','US'].contains(savedUnits)) units = savedUnits!;
+        width = (p.getDouble('pdf.width') ?? 5).clamp(3,16).toDouble();
+        height = (p.getDouble('pdf.height') ?? 7).clamp(3,20).toDouble();
+        fontSize = (p.getDouble('pdf.fontSize') ?? 11).clamp(9,15).toDouble();
+        final savedColor = p.getInt('pdf.accent');
+        if ([0xff42654b,0xff9a5038,0xff345d75].contains(savedColor)) accentColor = savedColor!;
+        notes = p.getBool('pdf.notes') ?? true;
+        classic = p.getBool('pdf.classic') ?? false;
+        landscape = p.getBool('pdf.landscape') ?? false;
+        details = p.getBool('pdf.details') ?? true;
+      });
+    } catch (_) {
+      // Keep built-in defaults if preferences cannot be read.
+    } finally {
+      if (mounted) setState(() => loadingPreferences = false);
+    }
+  }
+  Future<void> savePreferences() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final results = await Future.wait([
+        p.setString('pdf.size', size), p.setString('pdf.units', units),
+        p.setDouble('pdf.width', width), p.setDouble('pdf.height', height),
+        p.setDouble('pdf.fontSize', fontSize), p.setInt('pdf.accent', accentColor),
+        p.setBool('pdf.notes', notes), p.setBool('pdf.classic', classic),
+        p.setBool('pdf.landscape', landscape), p.setBool('pdf.details', details),
+      ]);
+      if (results.contains(false)) throw StateError('Preference write failed');
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Template defaults saved.')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to save template defaults.')));
+    }
+  }
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Recipe card')),
-    body: Column(children: [
-      Padding(padding: const EdgeInsets.all(12), child: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+    body: loadingPreferences ? const Center(child: CircularProgressIndicator()) : Column(children: [
+      Flexible(child: SingleChildScrollView(child: Padding(padding: const EdgeInsets.all(12), child: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         DropdownButton<String>(value: size, items: [for (final name in [...formats.keys, 'Custom']) DropdownMenuItem(value: name, child: Text(name))], onChanged: (v) => setState(() => size = v!)),
         DropdownButton<String>(value: units, items: [for (final name in ['Original','Metric','US']) DropdownMenuItem(value: name, child: Text(name))], onChanged: (v) => setState(() => units = v!)),
         if (size == 'Custom') ...[
@@ -103,6 +151,7 @@ class _RecipePdfScreenState extends State<RecipePdfScreen> {
         DropdownButton<int>(value: accentColor, items: const [DropdownMenuItem(value: 0xff42654b, child: Text('Sage')), DropdownMenuItem(value: 0xff9a5038, child: Text('Terracotta')), DropdownMenuItem(value: 0xff345d75, child: Text('Blue'))], onChanged: (v) => setState(() => accentColor = v!)),
         Text('Text: ${fontSize.toInt()} pt'),
         SizedBox(width: 120, child: Slider(value: fontSize, min: 9, max: 15, divisions: 6, onChanged: (v) => setState(() => fontSize = v))),
+        TextButton(onPressed: savePreferences, child: const Text('Save template defaults')),
         TextButton(onPressed: pickPhoto, child: const Text('Add photo')),
         if (photo != null) TextButton(onPressed: () => setState(() => photo = null), child: const Text('Remove photo')),
         if (Platform.isWindows) TextButton(onPressed: savePdf, child: const Text('Save PDF')),
@@ -113,8 +162,8 @@ class _RecipePdfScreenState extends State<RecipePdfScreen> {
           Text('$servings servings'),
           IconButton(tooltip: 'More servings', onPressed: servings < 10000 ? () => setState(() => servings++) : null, icon: const Icon(Icons.add)),
         ],
-      ])),
-      Expanded(child: PdfPreview(
+      ])))),
+      Expanded(flex: 2, child: PdfPreview(
         key: ValueKey('$size/$units/$notes/$classic/$servings/$width/$height/$landscape/$details/$accentColor/$fontSize/${photo.hashCode}'),
         initialPageFormat: format,
         canChangePageFormat: false,
