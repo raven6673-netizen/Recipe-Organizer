@@ -45,6 +45,26 @@ class RecipePdf {
   }
 }
 
+class PdfTemplateDefaults {
+  PdfTemplateDefaults.read(SharedPreferences p)
+      : size = ['4 x 6 in','5 x 7 in','Letter','A4','Custom'].contains(p.get('pdf.size')) ? p.get('pdf.size') as String : '5 x 7 in',
+        units = ['Original','Metric','US'].contains(p.get('pdf.units')) ? p.get('pdf.units') as String : 'Original',
+        width = _number(p.get('pdf.width'), 5, 3, 16),
+        height = _number(p.get('pdf.height'), 7, 3, 20),
+        fontSize = _number(p.get('pdf.fontSize'), 11, 9, 15),
+        accentColor = [0xff42654b,0xff9a5038,0xff345d75].contains(p.get('pdf.accent')) ? p.get('pdf.accent') as int : 0xff42654b,
+        notes = p.get('pdf.notes') != false,
+        classic = p.get('pdf.classic') == true,
+        landscape = p.get('pdf.landscape') == true,
+        details = p.get('pdf.details') != false;
+  final String size, units;
+  final double width, height, fontSize;
+  final int accentColor;
+  final bool notes, classic, landscape, details;
+  static double _number(Object? value, double fallback, double min, double max) =>
+      value is num && value.isFinite ? value.clamp(min,max).toDouble() : fallback;
+}
+
 class RecipePdfScreen extends StatefulWidget {
   const RecipePdfScreen({super.key, required this.recipe});
   final Recipe recipe;
@@ -98,19 +118,10 @@ class _RecipePdfScreenState extends State<RecipePdfScreen> {
       final p = await SharedPreferences.getInstance();
       if (!mounted) return;
       setState(() {
-        final savedSize = p.getString('pdf.size');
-        if (formats.containsKey(savedSize) || savedSize == 'Custom') size = savedSize!;
-        final savedUnits = p.getString('pdf.units');
-        if (['Original','Metric','US'].contains(savedUnits)) units = savedUnits!;
-        width = (p.getDouble('pdf.width') ?? 5).clamp(3,16).toDouble();
-        height = (p.getDouble('pdf.height') ?? 7).clamp(3,20).toDouble();
-        fontSize = (p.getDouble('pdf.fontSize') ?? 11).clamp(9,15).toDouble();
-        final savedColor = p.getInt('pdf.accent');
-        if ([0xff42654b,0xff9a5038,0xff345d75].contains(savedColor)) accentColor = savedColor!;
-        notes = p.getBool('pdf.notes') ?? true;
-        classic = p.getBool('pdf.classic') ?? false;
-        landscape = p.getBool('pdf.landscape') ?? false;
-        details = p.getBool('pdf.details') ?? true;
+        final saved = PdfTemplateDefaults.read(p);
+        size = saved.size; units = saved.units; width = saved.width; height = saved.height;
+        fontSize = saved.fontSize; accentColor = saved.accentColor; notes = saved.notes;
+        classic = saved.classic; landscape = saved.landscape; details = saved.details;
       });
     } catch (_) {
       // Keep built-in defaults if preferences cannot be read.
