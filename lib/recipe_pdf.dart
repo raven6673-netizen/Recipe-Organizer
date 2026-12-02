@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:convert';
 import 'dart:io' show File, Platform;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -61,7 +62,7 @@ class _RecipePdfScreenState extends State<RecipePdfScreen> {
   bool notes = true, classic = false, landscape = false, details = true;
   double width = 5, height = 7, fontSize = 11;
   int accentColor = 0xff42654b;
-  Uint8List? photo;
+  late Uint8List? photo = widget.recipe.photoBase64.isEmpty ? null : base64Decode(widget.recipe.photoBase64);
   PdfPageFormat get format {
     final base = size == 'Custom' ? PdfPageFormat(width * 72, height * 72) : formats[size]!;
     return landscape ? base.landscape : base.portrait;
