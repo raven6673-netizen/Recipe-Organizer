@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:recipe_organizer/main.dart';
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   testWidgets('Mobile home opens and pantry navigation works', (tester) async {
     await tester.pumpWidget(const RecipeOrganizer());
     expect(find.text("What's cooking?"), findsOneWidget);
@@ -24,7 +26,7 @@ void main() {
     expect(find.byType(NavigationBar), findsNothing);
     await tester.tap(find.descendant(of: find.byType(NavigationRail), matching: find.text('Recipes')));
     await tester.pumpAndSettle();
-    expect(find.text('This module is not implemented yet.'), findsOneWidget);
+    expect(find.text('New recipe'), findsOneWidget);
   });
 
   testWidgets('Appearance menu switches to dark theme', (tester) async {
