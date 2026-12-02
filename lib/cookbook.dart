@@ -3,13 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class Recipe {
-  const Recipe({required this.id, required this.title, required this.ingredients, required this.steps, this.favorite = false});
+  const Recipe({required this.id, required this.title, required this.ingredients, required this.steps, this.favorite = false, this.servings = 0, this.prepMinutes = 0, this.cookMinutes = 0, this.category = '', this.notes = ''});
   final String id, title;
   final List<String> ingredients, steps;
   final bool favorite;
-  Map<String, Object> toJson() => {'id': id, 'title': title, 'ingredients': ingredients, 'steps': steps, 'favorite': favorite};
-  factory Recipe.fromJson(Map<String, dynamic> json) => Recipe(id: json['id'] as String, title: json['title'] as String, ingredients: List<String>.from(json['ingredients'] as List), steps: List<String>.from(json['steps'] as List), favorite: json['favorite'] as bool);
-  Recipe toggleFavorite() => Recipe(id: id, title: title, ingredients: ingredients, steps: steps, favorite: !favorite);
+  final int servings, prepMinutes, cookMinutes;
+  final String category, notes;
+  Map<String, Object> toJson() => {'id': id, 'title': title, 'ingredients': ingredients, 'steps': steps, 'favorite': favorite, 'servings': servings, 'prepMinutes': prepMinutes, 'cookMinutes': cookMinutes, 'category': category, 'notes': notes};
+  factory Recipe.fromJson(Map<String, dynamic> json) => Recipe(id: json['id'] as String, title: json['title'] as String, ingredients: List<String>.from(json['ingredients'] as List), steps: List<String>.from(json['steps'] as List), favorite: json['favorite'] as bool, servings: json['servings'] as int? ?? 0, prepMinutes: json['prepMinutes'] as int? ?? 0, cookMinutes: json['cookMinutes'] as int? ?? 0, category: json['category'] as String? ?? '', notes: json['notes'] as String? ?? '');
+  Recipe toggleFavorite() => Recipe(id: id, title: title, ingredients: ingredients, steps: steps, favorite: !favorite, servings: servings, prepMinutes: prepMinutes, cookMinutes: cookMinutes, category: category, notes: notes);
 }
 
 class RecipeStore {
@@ -69,6 +71,10 @@ class _CookbookState extends State<Cookbook> {
     if (!mounted || result == null) return;
     await persist([for (final r in recipes) if (r.id != result.id) r, result]);
   }
+  Future<void> remove(Recipe recipe) async {
+    final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(title: const Text('Delete recipe?'), content: Text('Remove ${recipe.title} from this cookbook?'), actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete'))]));
+    if (mounted && confirmed == true) await persist(recipes.where((r) => r.id != recipe.id).toList());
+  }
   @override
   Widget build(BuildContext context) {
     if (loading) return const Center(child: CircularProgressIndicator());
@@ -83,7 +89,7 @@ class _CookbookState extends State<Cookbook> {
       for (final r in visible) Card(child: ListTile(
         title: Text(r.title), subtitle: Text('${r.ingredients.length} ingredients · ${r.steps.length} steps'),
         onTap: busy ? null : () => edit(r),
-        trailing: IconButton(tooltip: 'Toggle favorite', onPressed: busy ? null : () => persist([for (final item in recipes) item.id == r.id ? item.toggleFavorite() : item]), icon: Icon(r.favorite ? Icons.favorite : Icons.favorite_border)),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [IconButton(tooltip: 'Delete recipe', onPressed: busy ? null : () => remove(r), icon: const Icon(Icons.delete_outline)), IconButton(tooltip: 'Toggle favorite', onPressed: busy ? null : () => persist([for (final item in recipes) item.id == r.id ? item.toggleFavorite() : item]), icon: Icon(r.favorite ? Icons.favorite : Icons.favorite_border))]),
       )),
     ]);
   }
@@ -100,20 +106,31 @@ class _RecipeEditorState extends State<RecipeEditor> {
   late final title = TextEditingController(text: widget.recipe?.title);
   late final ingredients = TextEditingController(text: widget.recipe?.ingredients.join('\n'));
   late final steps = TextEditingController(text: widget.recipe?.steps.join('\n'));
+  late final servings = TextEditingController(text: '${widget.recipe?.servings ?? 0}');
+  late final prep = TextEditingController(text: '${widget.recipe?.prepMinutes ?? 0}');
+  late final cook = TextEditingController(text: '${widget.recipe?.cookMinutes ?? 0}');
+  late final category = TextEditingController(text: widget.recipe?.category);
+  late final notes = TextEditingController(text: widget.recipe?.notes);
+  Widget numberField(TextEditingController controller, String label) => TextFormField(controller: controller, decoration: InputDecoration(labelText: label), keyboardType: TextInputType.number, validator: (v) { final n = int.tryParse(v ?? ''); return n == null || n < 0 ? 'Enter a nonnegative whole number' : null; });
   List<String> lines(String value) => value.split('\n').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
   @override
-  void dispose() { title.dispose(); ingredients.dispose(); steps.dispose(); super.dispose(); }
+  void dispose() { title.dispose(); ingredients.dispose(); steps.dispose(); servings.dispose(); prep.dispose(); cook.dispose(); category.dispose(); notes.dispose(); super.dispose(); }
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(widget.recipe == null ? 'New recipe' : 'Edit recipe')),
     body: SingleChildScrollView(padding: const EdgeInsets.all(24), child: Form(key: form, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       TextFormField(controller: title, decoration: const InputDecoration(labelText: 'Recipe name'), validator: (v) => (v ?? '').trim().isEmpty ? 'Enter a recipe name' : null),
+      numberField(servings, 'Servings (0 if unknown)'),
+      numberField(prep, 'Preparation minutes'),
+      numberField(cook, 'Cooking minutes'),
+      TextFormField(controller: category, decoration: const InputDecoration(labelText: 'Category')),
+      TextFormField(controller: notes, decoration: const InputDecoration(labelText: 'Personal notes'), maxLines: 4),
       TextFormField(controller: ingredients, decoration: const InputDecoration(labelText: 'Ingredients (one per line)'), minLines: 4, maxLines: 12),
       TextFormField(controller: steps, decoration: const InputDecoration(labelText: 'Instructions (one step per line)'), minLines: 4, maxLines: 12),
       const SizedBox(height: 24),
       FilledButton(onPressed: () {
         if (!form.currentState!.validate()) return;
-        Navigator.pop(context, Recipe(id: widget.recipe?.id ?? DateTime.now().microsecondsSinceEpoch.toString(), title: title.text.trim(), ingredients: lines(ingredients.text), steps: lines(steps.text), favorite: widget.recipe?.favorite ?? false));
+        Navigator.pop(context, Recipe(id: widget.recipe?.id ?? DateTime.now().microsecondsSinceEpoch.toString(), title: title.text.trim(), ingredients: lines(ingredients.text), steps: lines(steps.text), favorite: widget.recipe?.favorite ?? false, servings: int.parse(servings.text), prepMinutes: int.parse(prep.text), cookMinutes: int.parse(cook.text), category: category.text.trim(), notes: notes.text.trim()));
       }, child: const Text('Save recipe')),
     ]))),
   );
