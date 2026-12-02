@@ -3,6 +3,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
 import 'recipe_database.dart';
 import 'ingredient.dart';
+import 'recipe_pdf.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -184,7 +185,7 @@ class _RecipeScaleState extends State<RecipeScale> {
   String units = 'Original';
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.recipe.title)),
+    appBar: AppBar(title: Text(widget.recipe.title), actions: [IconButton(tooltip: 'PDF recipe card', icon: const Icon(Icons.picture_as_pdf_outlined), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecipePdfScreen(recipe: widget.recipe))))]),
     body: ListView(padding: const EdgeInsets.all(20), children: [
       const Text('Preview only — original recipe is unchanged.'),
       if (widget.recipe.servings <= 0) const Text('Set the original serving count in the recipe editor to enable scaling.') else ...[
