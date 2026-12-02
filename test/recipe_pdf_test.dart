@@ -5,6 +5,15 @@ import 'package:recipe_organizer/cookbook.dart';
 import 'package:recipe_organizer/recipe_pdf.dart';
 
 void main() {
+  test('Custom landscape card supports accent and text customization', () async {
+    const recipe = Recipe(id: 'custom', title: 'Soup', ingredients: ['2 cups water'], steps: ['Simmer'], servings: 2, notes: 'Optional note');
+    final format = PdfPageFormat(4.5 * 72, 6.5 * 72).landscape;
+    expect(format.width, greaterThan(format.height));
+    final bytes = await RecipePdf.generate(recipe, format, accentColor: 0xff9a5038, fontSize: 15, details: false, notes: false);
+    expect(ascii.decode(bytes.take(5).toList()), '%PDF-');
+    expect(recipe.notes, 'Optional note');
+  });
+
   test('Recipe cards generate PDF bytes without changing recipe', () async {
     const recipe = Recipe(id: 'test', title: 'Family bread', ingredients: ['1½ cups flour'], steps: ['Mix', 'Bake'], servings: 4, notes: 'Family favorite');
     for (final format in [PdfPageFormat(288,432), PdfPageFormat(360,504), PdfPageFormat.letter, PdfPageFormat.a4]) {
