@@ -13,6 +13,7 @@ void main() {
     expect(recipe.servings, 0);
     expect(recipe.notes, isEmpty);
     expect(recipe.photoBase64, isEmpty);
+    expect(recipe.originalSource, isEmpty);
     expect(recipe.toggleFavorite().ingredients, recipe.ingredients);
   });
   test('Migration is idempotent and deleted recipes can be restored', () async {
@@ -38,6 +39,16 @@ void main() {
     await store.save([]);
     await store.restore('photo');
     expect((await store.load()).single.photoBase64, 'AQID');
+  });
+  test('Original source survives storage, favorites and recovery verbatim', () async {
+    final store = RecipeStore();
+    const original = '  Bread\n½ cup flour\nBake at 350°F\n';
+    const recipe = Recipe(id: 'source', title: 'Bread', ingredients: ['1/2 cup flour'], steps: ['Bake'], originalSource: original);
+    await store.save([recipe.toggleFavorite()]);
+    expect((await store.load()).single.originalSource, original);
+    await store.save([]);
+    await store.restore('source');
+    expect((await store.load()).single.originalSource, original);
   });
   TestWidgetsFlutterBinding.ensureInitialized();
   test('Recipe store round trips ingredients, steps and favorites', () async {
