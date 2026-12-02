@@ -257,6 +257,49 @@ class _RecipeEditorState extends State<RecipeEditor> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to export original PDF.')));
     }
   }
+  Future<void> recognizePdf() async {
+    if (recognizing || sourcePdfBase64.isEmpty || !Platform.isAndroid ||
+        widget.recipe?.originalSource.isNotEmpty == true) return;
+    setState(() => recognizing = true);
+    Directory? temporary;
+    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+    try {
+      temporary = await Directory.systemTemp.createTemp('recipe_pdf_ocr_');
+      final pages = <String>[];
+      var count = 0;
+      var length = 0;
+      await for (final page in Printing.raster(base64Decode(sourcePdfBase64), dpi: 150)) {
+        if (++count > 20) throw const FormatException('PDF exceeds page limit');
+        if (!mounted) return;
+        final file = await File('${temporary.path}/page.png').writeAsBytes(await page.toPng());
+        final result = await recognizer.processImage(InputImage.fromFilePath(file.path));
+        length += result.text.length + 1;
+        if (length > 100000) throw const FormatException('Text exceeds limit');
+        pages.add(result.text);
+      }
+      final recognized = RecipeTextDraft.decodeSource(utf8.encode(pages.join('\n')));
+      if (!mounted) return;
+      final accepted = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        title: const Text('Review PDF recognition'),
+        content: SingleChildScrollView(child: SelectableText('Check quantities, temperatures and instructions. Applying replaces unsaved source text.\n\n$recognized')),
+        actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Use text in editor'))],
+      ));
+      if (!mounted || accepted != true) return;
+      source.text = recognized;
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to recognize PDF. Use a readable PDF of up to 20 pages, or transcribe manually.')));
+    } finally {
+      try {
+        await recognizer.close();
+      } finally {
+        try {
+          if (temporary != null) await temporary.delete(recursive: true);
+        } finally {
+          if (mounted) setState(() => recognizing = false);
+        }
+      }
+    }
+  }
   bool recognizing = false;
   Future<void> recognizeScan() async {
     if (recognizing || sourceImageBase64.isEmpty || widget.recipe?.originalSource.isNotEmpty == true) return;
@@ -367,7 +410,9 @@ class _RecipeEditorState extends State<RecipeEditor> {
       if (sourcePdfBase64.isEmpty)
         TextButton(onPressed: attachPdf, child: const Text('Attach original PDF'))
       else ...[
-        const ListTile(leading: Icon(Icons.picture_as_pdf_outlined), title: Text('Original PDF attached'), subtitle: Text('Preserved with recipe; automatic text extraction is not yet available.')),
+        const ListTile(leading: Icon(Icons.picture_as_pdf_outlined), title: Text('Original PDF attached'), subtitle: Text('Preserved with recipe; Android supports printed-text recognition.')),
+        if (Platform.isAndroid && widget.recipe?.originalSource.isNotEmpty != true)
+          TextButton(onPressed: recognizing ? null : recognizePdf, child: Text(recognizing ? 'Recognizing text…' : 'Recognize PDF text')),
         TextButton(onPressed: viewOriginalPdf, child: const Text('View original PDF')),
         TextButton(onPressed: shareOriginalPdf, child: const Text('Export original PDF')),
       ],
@@ -380,7 +425,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
       TextFormField(controller: ingredients, decoration: const InputDecoration(labelText: 'Ingredients (one per line)'), minLines: 4, maxLines: 12),
       TextFormField(controller: steps, decoration: const InputDecoration(labelText: 'Instructions (one step per line)'), minLines: 4, maxLines: 12),
       const SizedBox(height: 24),
-      FilledButton(onPressed: () {
+      FilledButton(onPressed: recognizing ? null : () {
         if (!form.currentState!.validate()) return;
         Navigator.pop(context, Recipe(id: widget.recipe?.id ?? DateTime.now().microsecondsSinceEpoch.toString(), title: title.text.trim(), ingredients: lines(ingredients.text), steps: lines(steps.text), favorite: widget.recipe?.favorite ?? false, servings: int.parse(servings.text), prepMinutes: int.parse(prep.text), cookMinutes: int.parse(cook.text), category: category.text.trim(), notes: notes.text.trim(), photoBase64: photoBase64, originalSource: widget.recipe?.originalSource.isNotEmpty == true ? widget.recipe!.originalSource : source.text, sourceImageBase64: sourceImageBase64, sourcePdfBase64: sourcePdfBase64));
       }, child: const Text('Save recipe')),
