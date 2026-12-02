@@ -18,6 +18,8 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const RecipeOrganizer());
     expect(MediaQuery.sizeOf(tester.element(find.byType(KitchenHome))).width, 1280);
+    await tester.pumpAndSettle();
+    expect(MediaQuery.sizeOf(tester.element(find.byType(KitchenHome))).width, 1280);
     expect(find.byType(NavigationRail), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
     await tester.tap(find.descendant(of: find.byType(NavigationRail), matching: find.text('Recipes')));
