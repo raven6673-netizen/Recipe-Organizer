@@ -5,6 +5,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:recipe_organizer/cookbook.dart';
 
 void main() {
+  test('Extract headed sections without rewriting quantities or temperatures', () {
+    final draft = RecipeTextDraft.parse('Bread\r\nIngredients:\r\n½ cup flour\r\nDirections:\r\nBake at 350°F\r\nNotes:\r\nServe warm');
+    expect(draft.ingredients, ['½ cup flour']);
+    expect(draft.steps, ['Bake at 350°F']);
+    expect(RecipeTextDraft.parse('Unstructured recipe').ingredients, isEmpty);
+  });
+
   setUp(() { RecipeStore.testDatabase = RecipeDatabase(sqlite3.openInMemory()); });
   tearDown(() { RecipeStore.testDatabase?.close(); RecipeStore.testDatabase = null; });
   test('Legacy recipe retains original ingredients and receives metadata defaults', () {
