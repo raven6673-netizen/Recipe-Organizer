@@ -10,15 +10,15 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class Recipe {
-  const Recipe({required this.id, required this.title, required this.ingredients, required this.steps, this.favorite = false, this.servings = 0, this.prepMinutes = 0, this.cookMinutes = 0, this.category = '', this.notes = '', this.photoBase64 = ''});
+  const Recipe({required this.id, required this.title, required this.ingredients, required this.steps, this.favorite = false, this.servings = 0, this.prepMinutes = 0, this.cookMinutes = 0, this.category = '', this.notes = '', this.photoBase64 = '', this.originalSource = ''});
   final String id, title;
   final List<String> ingredients, steps;
   final bool favorite;
   final int servings, prepMinutes, cookMinutes;
-  final String category, notes, photoBase64;
-  Map<String, Object> toJson() => {'id': id, 'title': title, 'ingredients': ingredients, 'steps': steps, 'favorite': favorite, 'servings': servings, 'prepMinutes': prepMinutes, 'cookMinutes': cookMinutes, 'category': category, 'notes': notes, 'photoBase64': photoBase64};
-  factory Recipe.fromJson(Map<String, dynamic> json) => Recipe(id: json['id'] as String, title: json['title'] as String, ingredients: List<String>.from(json['ingredients'] as List), steps: List<String>.from(json['steps'] as List), favorite: json['favorite'] as bool, servings: json['servings'] as int? ?? 0, prepMinutes: json['prepMinutes'] as int? ?? 0, cookMinutes: json['cookMinutes'] as int? ?? 0, category: json['category'] as String? ?? '', notes: json['notes'] as String? ?? '', photoBase64: json['photoBase64'] as String? ?? '');
-  Recipe toggleFavorite() => Recipe(id: id, title: title, ingredients: ingredients, steps: steps, favorite: !favorite, servings: servings, prepMinutes: prepMinutes, cookMinutes: cookMinutes, category: category, notes: notes, photoBase64: photoBase64);
+  final String category, notes, photoBase64, originalSource;
+  Map<String, Object> toJson() => {'id': id, 'title': title, 'ingredients': ingredients, 'steps': steps, 'favorite': favorite, 'servings': servings, 'prepMinutes': prepMinutes, 'cookMinutes': cookMinutes, 'category': category, 'notes': notes, 'photoBase64': photoBase64, 'originalSource': originalSource};
+  factory Recipe.fromJson(Map<String, dynamic> json) => Recipe(id: json['id'] as String, title: json['title'] as String, ingredients: List<String>.from(json['ingredients'] as List), steps: List<String>.from(json['steps'] as List), favorite: json['favorite'] as bool, servings: json['servings'] as int? ?? 0, prepMinutes: json['prepMinutes'] as int? ?? 0, cookMinutes: json['cookMinutes'] as int? ?? 0, category: json['category'] as String? ?? '', notes: json['notes'] as String? ?? '', photoBase64: json['photoBase64'] as String? ?? '', originalSource: json['originalSource'] as String? ?? '');
+  Recipe toggleFavorite() => Recipe(id: id, title: title, ingredients: ingredients, steps: steps, favorite: !favorite, servings: servings, prepMinutes: prepMinutes, cookMinutes: cookMinutes, category: category, notes: notes, photoBase64: photoBase64, originalSource: originalSource);
 }
 
 class RecipeStore {
@@ -151,6 +151,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
   late final cook = TextEditingController(text: '${widget.recipe?.cookMinutes ?? 0}');
   late final category = TextEditingController(text: widget.recipe?.category);
   late final notes = TextEditingController(text: widget.recipe?.notes);
+  late final source = TextEditingController(text: widget.recipe?.originalSource);
   late String photoBase64 = widget.recipe?.photoBase64 ?? '';
   Future<void> pickPhoto() async {
     try {
@@ -169,7 +170,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
   Widget numberField(TextEditingController controller, String label) => TextFormField(controller: controller, decoration: InputDecoration(labelText: label), keyboardType: TextInputType.number, validator: (v) { final n = int.tryParse(v ?? ''); return n == null || n < 0 ? 'Enter a nonnegative whole number' : null; });
   List<String> lines(String value) => value.split('\n').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
   @override
-  void dispose() { title.dispose(); ingredients.dispose(); steps.dispose(); servings.dispose(); prep.dispose(); cook.dispose(); category.dispose(); notes.dispose(); super.dispose(); }
+  void dispose() { title.dispose(); ingredients.dispose(); steps.dispose(); servings.dispose(); prep.dispose(); cook.dispose(); category.dispose(); notes.dispose(); source.dispose(); super.dispose(); }
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(widget.recipe == null ? 'New recipe' : 'Edit recipe')),
@@ -178,6 +179,10 @@ class _RecipeEditorState extends State<RecipeEditor> {
       if (photoBase64.isNotEmpty) Image.memory(base64Decode(photoBase64), height: 150, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Text('Photo unavailable')),
       TextButton(onPressed: pickPhoto, child: Text(photoBase64.isEmpty ? 'Add recipe photo' : 'Replace recipe photo')),
       if (photoBase64.isNotEmpty) TextButton(onPressed: () => setState(() => photoBase64 = ''), child: const Text('Remove recipe photo')),
+      if (widget.recipe?.originalSource.isNotEmpty == true)
+        ExpansionTile(title: const Text('Original recipe source'), children: [SelectableText(widget.recipe!.originalSource)])
+      else
+        TextFormField(controller: source, decoration: const InputDecoration(labelText: 'Original recipe text (optional)', helperText: 'Paste the original text before transcribing ingredients and instructions.'), minLines: 3, maxLines: 8, maxLength: 100000),
       numberField(servings, 'Servings (0 if unknown)'),
       numberField(prep, 'Preparation minutes'),
       numberField(cook, 'Cooking minutes'),
@@ -188,7 +193,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
       const SizedBox(height: 24),
       FilledButton(onPressed: () {
         if (!form.currentState!.validate()) return;
-        Navigator.pop(context, Recipe(id: widget.recipe?.id ?? DateTime.now().microsecondsSinceEpoch.toString(), title: title.text.trim(), ingredients: lines(ingredients.text), steps: lines(steps.text), favorite: widget.recipe?.favorite ?? false, servings: int.parse(servings.text), prepMinutes: int.parse(prep.text), cookMinutes: int.parse(cook.text), category: category.text.trim(), notes: notes.text.trim(), photoBase64: photoBase64));
+        Navigator.pop(context, Recipe(id: widget.recipe?.id ?? DateTime.now().microsecondsSinceEpoch.toString(), title: title.text.trim(), ingredients: lines(ingredients.text), steps: lines(steps.text), favorite: widget.recipe?.favorite ?? false, servings: int.parse(servings.text), prepMinutes: int.parse(prep.text), cookMinutes: int.parse(cook.text), category: category.text.trim(), notes: notes.text.trim(), photoBase64: photoBase64, originalSource: widget.recipe?.originalSource.isNotEmpty == true ? widget.recipe!.originalSource : source.text));
       }, child: const Text('Save recipe')),
     ]))),
   );
