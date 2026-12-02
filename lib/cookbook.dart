@@ -1,5 +1,7 @@
 import 'dart:io';
 import 'dart:convert';
+import 'dart:typed_data';
+import 'package:printing/printing.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:image_picker/image_picker.dart' as camera;
@@ -230,6 +232,31 @@ class _RecipeEditorState extends State<RecipeEditor> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Choose a PDF file under 10 MB.')));
     }
   }
+  Future<void> viewOriginalPdf() async {
+    try {
+      final bytes = Uint8List.fromList(base64Decode(sourcePdfBase64));
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => Scaffold(
+        appBar: AppBar(title: const Text('Original recipe PDF')),
+        body: PdfPreview(
+          build: (_) async => bytes,
+          allowPrinting: false,
+          allowSharing: false,
+          canChangePageFormat: false,
+          canChangeOrientation: false,
+          canDebug: false,
+        ),
+      )));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to open original PDF.')));
+    }
+  }
+  Future<void> shareOriginalPdf() async {
+    try {
+      await Printing.sharePdf(bytes: Uint8List.fromList(base64Decode(sourcePdfBase64)), filename: 'original-recipe.pdf');
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to export original PDF.')));
+    }
+  }
   bool recognizing = false;
   Future<void> recognizeScan() async {
     if (recognizing || sourceImageBase64.isEmpty || widget.recipe?.originalSource.isNotEmpty == true) return;
@@ -339,8 +366,11 @@ class _RecipeEditorState extends State<RecipeEditor> {
         TextButton(onPressed: importTextFile, child: const Text('Import text file')),
       if (sourcePdfBase64.isEmpty)
         TextButton(onPressed: attachPdf, child: const Text('Attach original PDF'))
-      else
+      else ...[
         const ListTile(leading: Icon(Icons.picture_as_pdf_outlined), title: Text('Original PDF attached'), subtitle: Text('Preserved with recipe; automatic text extraction is not yet available.')),
+        TextButton(onPressed: viewOriginalPdf, child: const Text('View original PDF')),
+        TextButton(onPressed: shareOriginalPdf, child: const Text('Export original PDF')),
+      ],
       TextButton(onPressed: extractSource, child: const Text('Extract ingredients and instructions')),
       numberField(servings, 'Servings (0 if unknown)'),
       numberField(prep, 'Preparation minutes'),
