@@ -259,7 +259,9 @@ class _RecipeEditorState extends State<RecipeEditor> {
   }
   Future<void> recognizePdf() async {
     if (recognizing || sourcePdfBase64.isEmpty || !Platform.isAndroid ||
-        widget.recipe?.originalSource.isNotEmpty == true) return;
+        widget.recipe?.originalSource.isNotEmpty == true) {
+      return;
+    }
     setState(() => recognizing = true);
     Directory? temporary;
     final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
