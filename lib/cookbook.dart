@@ -24,13 +24,19 @@ class Recipe {
 class RecipeTextDraft {
   const RecipeTextDraft(this.ingredients, this.steps);
   final List<String> ingredients, steps;
+  static String decodeSource(List<int> bytes) {
+    if (bytes.length > 400000) throw const FormatException('File too large');
+    final original = utf8.decode(bytes);
+    if (original.length > 100000 || original.trim().isEmpty) throw const FormatException('Invalid text length');
+    return original;
+  }
   factory RecipeTextDraft.parse(String source) {
     final ingredients = <String>[], steps = <String>[];
     var section = 0;
     for (final raw in source.split(RegExp(r'\r?\n'))) {
       final line = raw.trim();
       if (line.isEmpty) continue;
-      final lower = line.toLowerCase();
+      final lower = line.replaceFirst(RegExp(r'^#{1,6}\s+'), '').trim().toLowerCase();
       final heading = lower.endsWith(':') ? lower.substring(0, lower.length - 1) : lower;
       if (heading == 'ingredients') { section = 1; continue; }
       if (['instructions','directions','method','preparation'].contains(heading)) { section = 2; continue; }
@@ -194,9 +200,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
       if (file == null || !mounted) return;
       if (await file.length() > 400000) throw const FormatException('File too large');
       final bytes = await file.readAsBytes();
-      if (bytes.length > 400000) throw const FormatException('File too large');
-      final original = utf8.decode(bytes);
-      if (original.length > 100000 || original.trim().isEmpty) throw const FormatException('Invalid text length');
+      final original = RecipeTextDraft.decodeSource(bytes);
       if (!mounted) return;
       if (source.text.isNotEmpty) {
         final replace = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
