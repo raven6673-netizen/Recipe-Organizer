@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
+import 'package:image_picker/image_picker.dart' as camera;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
 import 'recipe_database.dart';
@@ -181,9 +182,11 @@ class _RecipeEditorState extends State<RecipeEditor> {
   late final source = TextEditingController(text: widget.recipe?.originalSource);
   late String photoBase64 = widget.recipe?.photoBase64 ?? '';
   late String sourceImageBase64 = widget.recipe?.sourceImageBase64 ?? '';
-  Future<void> pickPhoto({bool sourceImage = false}) async {
+  Future<void> pickPhoto({bool sourceImage = false, bool capture = false}) async {
     try {
-      final file = await openFile(acceptedTypeGroups: [const XTypeGroup(label: 'Images', extensions: ['jpg','jpeg','png'], mimeTypes: ['image/jpeg','image/png'])]);
+      final file = capture
+          ? await camera.ImagePicker().pickImage(source: camera.ImageSource.camera)
+          : await openFile(acceptedTypeGroups: [const XTypeGroup(label: 'Images', extensions: ['jpg','jpeg','png'], mimeTypes: ['image/jpeg','image/png'])]);
       if (file == null) return;
       if (await file.length() > 10 * 1024 * 1024) throw const FormatException('Photo too large');
       final bytes = await file.readAsBytes();
@@ -251,6 +254,8 @@ class _RecipeEditorState extends State<RecipeEditor> {
         ExpansionTile(title: const Text('Original recipe scan'), children: [Image.memory(base64Decode(sourceImageBase64), height: 240, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Text('Scan unavailable'))]),
       if (sourceImageBase64.isEmpty)
         TextButton(onPressed: () => pickPhoto(sourceImage: true), child: const Text('Attach original recipe scan')),
+      if (Platform.isAndroid && sourceImageBase64.isEmpty)
+        TextButton(onPressed: () => pickPhoto(sourceImage: true, capture: true), child: const Text('Photograph original recipe')),
       if (widget.recipe?.originalSource.isNotEmpty == true)
         ExpansionTile(title: const Text('Original recipe source'), children: [SelectableText(widget.recipe!.originalSource)])
       else
