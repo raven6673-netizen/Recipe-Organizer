@@ -1,0 +1,2 @@
+# Version 0.0.2 verification
+Owner screenshot: virtual build #12, commit 5dc0c975719141ce71053e0f84b50ecf49a98362. Android successful 4m23s; Windows successful 3m45s; two artifacts displayed. Overall workflow still in progress in screenshot. Individual logs and artifacts not independently inspected. Both job successes indicate configured analysis, widget tests and compilation passed. Physical testing pending. Next milestone: local recipe data model, persistence, editor and PDF export.
