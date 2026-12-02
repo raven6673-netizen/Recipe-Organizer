@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:image_picker/image_picker.dart' as camera;
 import 'package:path_provider/path_provider.dart';
@@ -202,6 +203,51 @@ class _RecipeEditorState extends State<RecipeEditor> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Choose a readable image under 10 MB.')));
     }
   }
+  bool recognizing = false;
+  Future<void> recognizeScan() async {
+    if (recognizing || sourceImageBase64.isEmpty || widget.recipe?.originalSource.isNotEmpty == true) return;
+    setState(() => recognizing = true);
+    Directory? temporary;
+    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+    try {
+      temporary = await Directory.systemTemp.createTemp('recipe_ocr_');
+      final bytes = base64Decode(sourceImageBase64);
+      final png = bytes.length > 8 && bytes[0] == 137 && bytes[1] == 80;
+      final file = await File('${temporary.path}/scan.${png ? 'png' : 'jpg'}').writeAsBytes(bytes);
+      final result = await recognizer.processImage(InputImage.fromFilePath(file.path));
+      if (!mounted) return;
+      final recognized = RecipeTextDraft.decodeSource(utf8.encode(result.text));
+      final accepted = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        title: const Text('Review recognized text'),
+        content: SingleChildScrollView(child: SelectableText(recognized)),
+        actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Use text in editor'))],
+      ));
+      if (!mounted || accepted != true) return;
+      if (source.text.isNotEmpty) {
+        final replace = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+          title: const Text('Replace unsaved source text?'),
+          actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Replace'))],
+        ));
+        if (!mounted || replace != true) return;
+      }
+      source.text = recognized;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Review and correct recognized text before extracting ingredients and instructions.')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Text recognition failed or no readable text was found. Transcribe the scan manually.')));
+    } finally {
+      try {
+        await recognizer.close();
+      } finally {
+        try {
+          if (temporary != null) {
+            await temporary.delete(recursive: true);
+          }
+        } finally {
+          if (mounted) setState(() => recognizing = false);
+        }
+      }
+    }
+  }
   Future<void> importTextFile() async {
     try {
       final file = await openFile(acceptedTypeGroups: [const XTypeGroup(label: 'Recipe text', extensions: ['txt','md'], mimeTypes: ['text/plain','text/markdown'])]);
@@ -252,6 +298,8 @@ class _RecipeEditorState extends State<RecipeEditor> {
       if (photoBase64.isNotEmpty) TextButton(onPressed: () => setState(() => photoBase64 = ''), child: const Text('Remove recipe photo')),
       if (sourceImageBase64.isNotEmpty)
         ExpansionTile(title: const Text('Original recipe scan'), children: [Image.memory(base64Decode(sourceImageBase64), height: 240, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Text('Scan unavailable'))]),
+      if (Platform.isAndroid && sourceImageBase64.isNotEmpty && widget.recipe?.originalSource.isNotEmpty != true)
+        TextButton(onPressed: recognizing ? null : recognizeScan, child: Text(recognizing ? 'Recognizing text…' : 'Recognize printed text')),
       if (sourceImageBase64.isEmpty)
         TextButton(onPressed: () => pickPhoto(sourceImage: true), child: const Text('Attach original recipe scan')),
       if (Platform.isAndroid && sourceImageBase64.isEmpty)
