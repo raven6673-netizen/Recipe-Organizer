@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:recipe_organizer/recipe_database.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +6,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:recipe_organizer/cookbook.dart';
 
 void main() {
+  test('UTF-8 import preserves original Markdown and rejects invalid input', () {
+    const original = '  Bread\r\n## Ingredients:\r\n½ cup flour\r\n## Instructions\r\nBake at 350°F\r\n## Notes\r\nServe warm\r\n';
+    final decoded = RecipeTextDraft.decodeSource(utf8.encode(original));
+    expect(decoded, original);
+    final draft = RecipeTextDraft.parse(decoded);
+    expect(draft.ingredients, ['½ cup flour']);
+    expect(draft.steps, ['Bake at 350°F']);
+    expect(() => RecipeTextDraft.decodeSource([255]), throwsFormatException);
+    expect(() => RecipeTextDraft.decodeSource([32]), throwsFormatException);
+    expect(() => RecipeTextDraft.decodeSource(List.filled(100001, 65)), throwsFormatException);
+    expect(() => RecipeTextDraft.decodeSource(List.filled(400001, 65)), throwsFormatException);
+  });
+
   test('Extract headed sections without rewriting quantities or temperatures', () {
     final draft = RecipeTextDraft.parse('Bread\r\nIngredients:\r\n½ cup flour\r\nDirections:\r\nBake at 350°F\r\nNotes:\r\nServe warm');
     expect(draft.ingredients, ['½ cup flour']);
