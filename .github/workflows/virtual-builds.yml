@@ -1,0 +1,53 @@
+name: Virtual development builds
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'lib/**'
+      - 'test/**'
+      - 'pubspec.yaml'
+      - '.github/workflows/virtual-builds.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: android
+          - os: windows-latest
+            platform: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - uses: actions/setup-java@v4
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Generate missing platform runner
+        run: flutter create --platforms=${{ matrix.platform }} --org com.recipeorganizer --project-name recipe_organizer .
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - if: matrix.platform == 'android'
+        run: flutter build apk --debug
+      - if: matrix.platform == 'windows'
+        run: flutter build windows --debug
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'android'
+        with:
+          name: android-development-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'windows'
+        with:
+          name: windows-development-bundle
+          path: build/windows/x64/runner/Debug/
+          if-no-files-found: error
