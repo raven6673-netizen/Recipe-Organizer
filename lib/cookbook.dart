@@ -188,6 +188,29 @@ class _RecipeEditorState extends State<RecipeEditor> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Choose a readable image under 10 MB.')));
     }
   }
+  Future<void> importTextFile() async {
+    try {
+      final file = await openFile(acceptedTypeGroups: [const XTypeGroup(label: 'Recipe text', extensions: ['txt','md'], mimeTypes: ['text/plain','text/markdown'])]);
+      if (file == null || !mounted) return;
+      if (await file.length() > 400000) throw const FormatException('File too large');
+      final bytes = await file.readAsBytes();
+      if (bytes.length > 400000) throw const FormatException('File too large');
+      final original = utf8.decode(bytes);
+      if (original.length > 100000 || original.trim().isEmpty) throw const FormatException('Invalid text length');
+      if (!mounted) return;
+      if (source.text.isNotEmpty) {
+        final replace = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+          title: const Text('Replace unsaved source text?'),
+          actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Replace'))],
+        ));
+        if (!mounted || replace != true) return;
+      }
+      source.text = original;
+      await extractSource();
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Choose a nonempty UTF-8 text file under 100,000 characters.')));
+    }
+  }
   Future<void> extractSource() async {
     final draft = RecipeTextDraft.parse(widget.recipe?.originalSource.isNotEmpty == true ? widget.recipe!.originalSource : source.text);
     if (draft.ingredients.isEmpty && draft.steps.isEmpty) {
@@ -219,6 +242,8 @@ class _RecipeEditorState extends State<RecipeEditor> {
         ExpansionTile(title: const Text('Original recipe source'), children: [SelectableText(widget.recipe!.originalSource)])
       else
         TextFormField(controller: source, decoration: const InputDecoration(labelText: 'Original recipe text (optional)', helperText: 'Paste the original text before transcribing ingredients and instructions.'), minLines: 3, maxLines: 8, maxLength: 100000),
+      if (widget.recipe?.originalSource.isNotEmpty != true)
+        TextButton(onPressed: importTextFile, child: const Text('Import text file')),
       TextButton(onPressed: extractSource, child: const Text('Extract ingredients and instructions')),
       numberField(servings, 'Servings (0 if unknown)'),
       numberField(prep, 'Preparation minutes'),
