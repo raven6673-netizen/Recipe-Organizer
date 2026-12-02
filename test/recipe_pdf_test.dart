@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf/pdf.dart';
@@ -5,6 +6,20 @@ import 'package:recipe_organizer/cookbook.dart';
 import 'package:recipe_organizer/recipe_pdf.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('PDF defaults accept valid settings and isolate corrupt preferences', () async {
+    SharedPreferences.setMockInitialValues({'pdf.size':'Custom','pdf.units':'Metric','pdf.width':99.0,'pdf.height':'bad','pdf.fontSize':12.0,'pdf.notes':false,'pdf.landscape':true,'pdf.accent':123});
+    final saved = PdfTemplateDefaults.read(await SharedPreferences.getInstance());
+    expect(saved.size, 'Custom');
+    expect(saved.units, 'Metric');
+    expect(saved.width, 16);
+    expect(saved.height, 7);
+    expect(saved.fontSize, 12);
+    expect(saved.notes, false);
+    expect(saved.landscape, true);
+    expect(saved.accentColor, 0xff42654b);
+  });
+
   test('Custom landscape card supports accent and text customization', () async {
     const recipe = Recipe(id: 'custom', title: 'Soup', ingredients: ['2 cups water'], steps: ['Simmer'], servings: 2, notes: 'Optional note');
     final format = PdfPageFormat(4.5 * 72, 6.5 * 72).landscape;
