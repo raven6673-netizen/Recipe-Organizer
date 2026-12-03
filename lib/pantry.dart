@@ -12,12 +12,15 @@ import 'dietary_symbols.dart';
 import 'dietary_watch.dart';
 import 'pantry_label_scan.dart';
 import 'pantry_manufacturer_dialog.dart';
+import 'pantry_manufacturer_import.dart';
+import 'pantry_manufacturer_import_dialog.dart';
 import 'pantry_manufacturer_source.dart';
 import 'pantry_wraparound_scan.dart';
 import 'pantry_nutrition_rows.dart';
 import 'pantry_printed_label.dart';
 
 enum _Filter { all, attention, empty }
+enum _FactsAction { editLink, importWebsite }
 
 class Pantry extends StatefulWidget {
   const Pantry({super.key});
@@ -131,7 +134,7 @@ class _PantryState extends State<Pantry> {
     final label = item.printedLabel;
     final page = PantryManufacturerSource.productPage(item.manufacturerUrl);
 
-    final editLink = await showDialog<bool>(
+    final action = await showDialog<_FactsAction>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Nutrition Facts'),
@@ -153,9 +156,27 @@ class _PantryState extends State<Pantry> {
               const Text('Check the website against the exact package. Web details do not change the allergen flags below.'),
             ],
             TextButton(
-              onPressed: () => Navigator.pop(context, true),
+              onPressed: () => Navigator.pop(context, _FactsAction.editLink),
               child: Text(page == null ? 'Find or add manufacturer page' : 'Edit manufacturer link'),
             ),
+            if (PantryManufacturerImport.supportedPage(item.manufacturerUrl) != null && item.id != null)
+              TextButton.icon(
+                onPressed: () => Navigator.pop(context, _FactsAction.importWebsite),
+                icon: const Icon(Icons.download_outlined),
+                label: Text(item.manufacturerLabel.isEmpty ? 'Import website label' : 'Review updated website label'),
+              ),
+            if (item.manufacturerLabel.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text('Nutrition Facts from manufacturer website', style: Theme.of(context).textTheme.titleMedium),
+              PantryNutritionFacts(text: item.manufacturerLabel[PantryLabelField.nutrition] ?? '', showTitle: false),
+              const SizedBox(height: 8),
+              Text('Ingredients from manufacturer website', style: Theme.of(context).textTheme.titleSmall),
+              SelectableText(item.manufacturerLabel[PantryLabelField.ingredients] ?? ''),
+              if (item.manufacturerLabel[PantryLabelField.claims] case final warnings?) ...[
+                Text('Warnings from manufacturer website', style: Theme.of(context).textTheme.titleSmall),
+                SelectableText(warnings),
+              ],
+            ],
             const SizedBox(height: 12),
             Text('Allergens & sensitivities', style: Theme.of(context).textTheme.titleMedium),
             if (DietaryScope.selection(context).isEmpty)
@@ -174,7 +195,32 @@ class _PantryState extends State<Pantry> {
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
       ),
     );
-    if (mounted && editLink == true) await _edit(item: item, openManufacturer: true);
+    if (!mounted) return;
+    if (action == _FactsAction.editLink) {
+      await _edit(item: item, openManufacturer: true);
+    } else if (action == _FactsAction.importWebsite) {
+      final reviewed = await showDialog<Map<PantryLabelField, String>>(
+        context: context,
+        builder: (_) => PantryManufacturerImportDialog(item: item),
+      );
+      if (!mounted || reviewed == null || item.id == null) return;
+      try {
+        final db = await PantryStore.open();
+        db.saveManufacturerLabel(item.id!, item.manufacturerUrl, reviewed);
+        await _load();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Manufacturer label saved separately from scanned label text.')),
+          );
+        }
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not save the manufacturer label. Existing label text was not changed.')),
+          );
+        }
+      }
+    }
   }
 
   @override
@@ -507,6 +553,8 @@ class _PantryEditorState extends State<_PantryEditor> {
           unit: _unit.text, location: _location.text, expiry: _expiry, barcode: _barcode.text,
           packageSize: _packageSize.text, brand: _brand.text,
           manufacturerUrl: _manufacturerUrl,
+          manufacturerLabel: _manufacturerUrl == widget.item?.manufacturerUrl
+              ? widget.item?.manufacturerLabel ?? const {} : const {},
           printedLabel: _printed.map((field, controller) => MapEntry(field, controller.text))));
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
