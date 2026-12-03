@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'pantry_nutrition.dart';
+import 'pantry_nutrition_rows.dart';
 import 'pantry_printed_label.dart';
 
 class PantryLabelOptions {
@@ -83,9 +85,14 @@ class PantryLabelDetails {
 class PantryLabelScanner {
   static Future<String?> Function()? testCapture;
 
-  static Future<String?> capture() async {
+  static Future<({String text, String? alignedNutrition})?> capture({
+    bool alignNutrition = false,
+  }) async {
     final override = testCapture;
-    if (override != null) return override();
+    if (override != null) {
+      final text = await override();
+      return text == null ? null : (text: text, alignedNutrition: null);
+    }
     final photo = await ImagePicker().pickImage(
       source: ImageSource.camera, maxWidth: 2400, maxHeight: 2400, imageQuality: 88,
     );
@@ -93,7 +100,18 @@ class PantryLabelScanner {
     final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       final input = InputImage.fromFilePath(photo.path);
-      return (await recognizer.processImage(input)).text;
+      final result = await recognizer.processImage(input);
+      String? aligned;
+      if (alignNutrition) {
+        final ordered = PantryNutritionTable.alignLines([
+          for (final block in result.blocks)
+            for (final line in block.lines)
+              PantryNutritionLine(line.text, line.boundingBox.left,
+                line.boundingBox.top, line.boundingBox.bottom),
+        ]);
+        aligned = PantryPrintedLabel.suggest(PantryPackagePanel.nutrition, ordered)[PantryLabelField.nutrition];
+      }
+      return (text: result.text, alignedNutrition: aligned);
     } finally {
       try {
         await recognizer.close();
@@ -185,9 +203,11 @@ class _PantryLabelReviewState extends State<PantryLabelReview> {
 
 
 class PantryPanelReview extends StatefulWidget {
-  const PantryPanelReview({super.key, required this.panel, required this.recognized});
+  const PantryPanelReview({super.key, required this.panel, required this.recognized,
+    this.alignedNutrition});
   final PantryPackagePanel panel;
   final String recognized;
+  final String? alignedNutrition;
 
   @override
   State<PantryPanelReview> createState() => _PantryPanelReviewState();
@@ -202,7 +222,12 @@ class _PantryPanelReviewState extends State<PantryPanelReview> {
 
   Map<PantryLabelField, TextEditingController> _createControllers() {
     final draft = PantryPrintedLabel.suggest(widget.panel, widget.recognized);
-    return {for (final field in _fields) field: TextEditingController(text: draft[field])};
+    return {
+      for (final field in _fields)
+        field: TextEditingController(text: field == PantryLabelField.nutrition
+            ? PantryNutritionTable.preferAligned(draft[field] ?? '', widget.alignedNutrition)
+            : draft[field]),
+    };
   }
 
   @override
@@ -231,7 +256,7 @@ class _PantryPanelReviewState extends State<PantryPanelReview> {
         const Text('Check the text against the package. Blank fields leave your current entry unchanged.'),
         if (widget.panel == PantryPackagePanel.nutrition)
           const Text('OCR can misread numbers and warnings. Check the package itself for allergy decisions.'),
-        for (final field in _fields)
+        for (final field in _fields) ...[
           TextFormField(
             controller: _controllers[field],
             decoration: InputDecoration(labelText: field.title, alignLabelWithHint: true),
@@ -239,6 +264,12 @@ class _PantryPanelReviewState extends State<PantryPanelReview> {
             minLines: 2,
             maxLines: 5,
           ),
+          if (field == PantryLabelField.nutrition)
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _controllers[field]!,
+              builder: (context, value, _) => PantryNutritionRows(text: value.text),
+            ),
+        ],
         ExpansionTile(
           title: const Text('All text read from the panel'),
           children: [SelectableText(widget.recognized)],

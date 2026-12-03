@@ -8,6 +8,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'pantry_catalog.dart';
 import 'pantry_database.dart';
 import 'pantry_label_scan.dart';
+import 'pantry_nutrition_rows.dart';
 import 'pantry_printed_label.dart';
 
 enum _Filter { all, attention, empty }
@@ -259,8 +260,11 @@ class _PantryEditorState extends State<_PantryEditor> {
     if (!mounted || panel == null) return;
     setState(() { _readingLabel = true; _labelMessage = null; });
     try {
-      final text = await PantryLabelScanner.capture();
-      if (!mounted || text == null) return;
+      final capture = await PantryLabelScanner.capture(
+        alignNutrition: panel == PantryPackagePanel.nutrition,
+      );
+      if (!mounted || capture == null) return;
+      final text = capture.text;
       if (text.trim().isEmpty || text.length > 24000) {
         setState(() => _labelMessage = 'Could not read this panel. Try a closer photo or enter the details.');
         return;
@@ -268,7 +272,8 @@ class _PantryEditorState extends State<_PantryEditor> {
       if (panel != PantryPackagePanel.front) {
         final reviewed = await showDialog<Map<PantryLabelField, String>>(
           context: context,
-          builder: (context) => PantryPanelReview(panel: panel, recognized: text),
+          builder: (context) => PantryPanelReview(panel: panel, recognized: text,
+            alignedNutrition: capture.alignedNutrition),
         );
         if (!mounted || reviewed == null || reviewed.isEmpty) return;
         for (final entry in reviewed.entries) {
@@ -423,7 +428,7 @@ class _PantryEditorState extends State<_PantryEditor> {
           title: const Text('Printed package details'),
           subtitle: const Text('Nutrition, ingredients, claims and directions'),
           children: [
-            for (final field in PantryLabelField.values)
+            for (final field in PantryLabelField.values) ...[
               TextFormField(
                 controller: _printed[field],
                 enabled: !_saving,
@@ -432,6 +437,12 @@ class _PantryEditorState extends State<_PantryEditor> {
                 maxLines: 5,
                 decoration: InputDecoration(labelText: field.title, alignLabelWithHint: true),
               ),
+              if (field == PantryLabelField.nutrition)
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _printed[field]!,
+                  builder: (context, value, _) => PantryNutritionRows(text: value.text),
+                ),
+            ],
           ],
         ),
         Wrap(children: [
