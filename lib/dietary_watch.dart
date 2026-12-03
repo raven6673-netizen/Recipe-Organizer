@@ -152,11 +152,9 @@ class DietaryCheck {
     for (final watch in DietaryWatch.values)
       if (watch.freeTerm != null)
         watch: RegExp(
-          r'^\s*(?:[✓✔]\s*|certified\s+)*(?:' +
-              watch.freeTerm! +
-              ')' +
-              _separator +
-              r'free(?:\s*(?:[✓✔®™]|\((?:certified|gf)\)))*\s*$',
+          r'^\s*(?:[✓✔]\s*|certified\s+)*(?:'
+          '${watch.freeTerm!})$_separator'
+          r'free(?:\s*(?:[✓✔®™]|\((?:certified|gf)\)))*\s*$',
           caseSensitive: false,
         ),
   };
@@ -164,7 +162,7 @@ class DietaryCheck {
     for (final watch in DietaryWatch.values)
       if (watch.freeTerm != null)
         watch: RegExp(
-          r'\b(?:' + watch.freeTerm! + ')' + _separator + r'free\b',
+          r'\b(?:' '${watch.freeTerm!})$_separator' r'free\b',
           caseSensitive: false,
         ),
   };
@@ -248,8 +246,9 @@ class DietaryCheck {
           erase(section, freePhrase),
           _negativeSource[category],
         );
-        if (category == DietaryWatch.gluten)
+        if (category == DietaryWatch.gluten) {
           evidence = erase(evidence, _nonGluten);
+        }
         if (category == DietaryWatch.dairy) {
           evidence = erase(erase(evidence, _plantDairy), _nonDairy);
         }
@@ -260,8 +259,9 @@ class DietaryCheck {
           );
         }
         if (category == DietaryWatch.meat) evidence = erase(evidence, _nonMeat);
-        if (category == DietaryWatch.sodium)
+        if (category == DietaryWatch.sodium) {
           evidence = erase(evidence, _ignoreSodium);
+        }
         if (category == DietaryWatch.alcohol ||
             category == DietaryWatch.sugar) {
           evidence = erase(evidence, _sugarAlcohol);
