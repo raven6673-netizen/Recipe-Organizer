@@ -1,0 +1,72 @@
+name: Android online lookup preview
+on:
+  push:
+    branches: [feature/pantry-online-lookup]
+    paths:
+      - '.github/workflows/android-online-lookup-preview.yml'
+      - 'lib/**'
+      - 'pubspec.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: online-lookup-preview-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/feature/pantry-online-lookup'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.38.5'
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: python3 packages/recipe_handwriting/prepare_models.py
+      - run: flutter create --platforms=android --org com.recipeorganizer --project-name recipe_organizer .
+      - name: Use a separate app ID so existing user data is untouched
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          gradle = Path("android/app/build.gradle.kts")
+          source = gradle.read_text()
+          old = 'applicationId = "com.recipeorganizer.recipe_organizer"'
+          assert source.count(old) == 1
+          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.lookuppreview"'))
+
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          source = manifest.read_text()
+          label = 'android:label="recipe_organizer"'
+          assert source.count(label) == 1
+          source = source.replace(label, 'android:label="Recipe Organizer Preview"')
+          if 'android.permission.INTERNET' not in source:
+              assert source.count("<application") == 1
+              source = source.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application')
+          manifest.write_text(source)
+          PY
+      - run: flutter pub get
+      - run: flutter build apk --debug
+      - name: Verify Android preview identity and permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)/aapt"
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          "$tool" dump badging "$apk" > badging.txt
+          grep -F "package: name='com.recipeorganizer.recipe_organizer.lookuppreview'" badging.txt
+          grep -Fx "application-label:'Recipe Organizer Preview'" badging.txt
+          grep -Fx "uses-permission: name='android.permission.INTERNET'" badging.txt
+          cp "$apk" RecipeOrganizer-OnlineLookup-Preview.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-online-lookup-preview
+          path: RecipeOrganizer-OnlineLookup-Preview.apk
+          if-no-files-found: error
