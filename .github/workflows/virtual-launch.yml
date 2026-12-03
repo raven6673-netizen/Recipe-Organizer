@@ -1,0 +1,136 @@
+name: Virtual launch checks
+on:
+  workflow_run:
+    workflows: [Virtual development builds]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/virtual-launch.yml']
+
+permissions:
+  actions: read
+
+jobs:
+  source:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    outputs:
+      run_id: ${{ steps.source.outputs.run_id }}
+    steps:
+      - name: Find the successful main-branch packages
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          run_id="$SOURCE_RUN"
+          if [[ -z "$run_id" ]]; then
+            run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow virtual-builds.yml \
+              --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          fi
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          printf 'run_id=%s\n' "$run_id" >> "$GITHUB_OUTPUT"
+          printf 'Testing packages from https://github.com/%s/actions/runs/%s\n' "$GITHUB_REPOSITORY" "$run_id" >> "$GITHUB_STEP_SUMMARY"
+
+  android:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-development-apk
+          path: package
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.source.outputs.run_id }}
+      - name: Install and launch the APK on an Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          image='system-images;android-35;google_apis;x86_64'
+          "$tools/sdkmanager" --install "$image"
+          printf 'no\n' | "$tools/avdmanager" create avd --name recipe_smoke --package "$image" --force
+          emulator -avd recipe_smoke -no-window -no-audio -no-boot-anim \
+            -gpu swiftshader_indirect -no-snapshot -accel on > emulator.log 2>&1 &
+          emulator_pid=$!
+          trap 'adb logcat -d -b crash || true; tail -n 60 emulator.log; kill "$emulator_pid" 2>/dev/null || true' EXIT
+          timeout 180 adb wait-for-device
+          ready=0
+          for _ in $(seq 1 90); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          [[ "$ready" == 1 ]] || { echo 'Android emulator did not finish booting.'; exit 1; }
+          adb shell input keyevent 82
+          apk=package/app-debug.apk
+          app_id=$("$tools/apkanalyzer" manifest application-id "$apk" | tr -d '\r')
+          [[ "$app_id" =~ ^[A-Za-z][A-Za-z0-9_.]+$ ]]
+          adb install "$apk"
+          component=$(adb shell cmd package resolve-activity --brief \
+            -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$app_id" | tr -d '\r' | tail -n 1)
+          [[ "$component" == "$app_id/"* ]]
+          adb logcat -c
+          launch=$(adb shell am start -W -n "$component")
+          printf '%s\n' "$launch"
+          grep -q 'Status: ok' <<< "$launch"
+          for _ in $(seq 1 12); do
+            if adb shell pidof "$app_id" >/dev/null &&
+              adb shell dumpsys activity activities | tr -d '\r' |
+                grep -E 'topResumedActivity|mResumedActivity' | grep -F "$app_id/"; then
+              sleep 5
+              adb shell pidof "$app_id" >/dev/null
+              echo 'Android APK installed and reached its foreground activity.'
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'The recipe app never became the foreground activity.'
+          exit 1
+
+  windows:
+    needs: source
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-development-bundle
+          path: package
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.source.outputs.run_id }}
+      - name: Launch the Windows bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $apps = @(Get-ChildItem package -Filter recipe_organizer.exe -File -Recurse)
+          if ($apps.Count -ne 1) { throw "Expected one recipe_organizer.exe; found $($apps.Count)" }
+          $app = Start-Process -FilePath $apps[0].FullName -WorkingDirectory $apps[0].DirectoryName -PassThru
+          try {
+            for ($i = 0; $i -lt 30; $i++) {
+              $app.Refresh()
+              if ($app.HasExited) { throw "Recipe Organizer exited with code $($app.ExitCode)" }
+              if ($app.MainWindowHandle -ne [IntPtr]::Zero) {
+                Start-Sleep -Seconds 5
+                $app.Refresh()
+                if ($app.HasExited -or $app.MainWindowHandle -eq [IntPtr]::Zero) {
+                  throw "Recipe Organizer did not keep its window open"
+                }
+                Write-Output "Windows bundle launched a window: $($app.MainWindowTitle)"
+                return
+              }
+              Start-Sleep -Seconds 1
+            }
+            throw 'Recipe Organizer did not open a window within 30 seconds.'
+          } finally {
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id -ErrorAction SilentlyContinue }
+          }
