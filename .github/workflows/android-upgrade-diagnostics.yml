@@ -1,0 +1,37 @@
+name: Diagnose Android test APK upgrade
+on:
+  push:
+    branches: [diagnostics/android-upgrade]
+    paths: ['.github/workflows/android-upgrade-diagnostics.yml']
+permissions:
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-development-apk
+          path: pantry
+          github-token: ${{ github.token }}
+          run-id: 47021255036
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-development-apk
+          path: barcode
+          github-token: ${{ github.token }}
+          run-id: 47024386647
+      - name: Compare application IDs, version codes, and signer certificates
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          for id in pantry barcode; do
+            "$tools/aapt" dump badging "$id/app-debug.apk" | sed -n '1p'
+            "$tools/apksigner" verify --print-certs "$id/app-debug.apk" | grep -F 'certificate SHA-256 digest:' | tee "$id/signers.txt"
+          done
+          if cmp -s pantry/signers.txt barcode/signers.txt; then
+            echo 'RESULT: signer certificates match'
+          else
+            echo 'RESULT: signer certificates differ; Android cannot install the barcode APK over the pantry APK'
+          fi
