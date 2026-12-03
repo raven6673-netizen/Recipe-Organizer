@@ -151,6 +151,21 @@ void main() {
     },
   );
 
+  test(
+    'OCR preserves qualifiers broken across lines before a free-from phrase',
+    () {
+      final front = PantryPrintedLabel.frontClaims(
+        'EXAMPLE\nNOT\nGLUTEN FREE\n12 OZ',
+      );
+      expect(front, 'NOT GLUTEN FREE');
+      expect(label(DietaryWatch.gluten, claims: front), DietaryStatus.advisory);
+      expect(
+        PantryPrintedLabel.frontClaims('Produced in a\nDairy-free\nFacility'),
+        isEmpty,
+      );
+    },
+  );
+
   test('preferences persist even when every selection is cleared', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = DietaryPreferences();

@@ -61,7 +61,7 @@ enum DietaryWatch {
   sulfite(
     'Sulfites',
     'SO₂',
-    r'sul(?:f|ph)ites?|(?:meta|bi)sul(?:f|ph)ites?|sul(?:f|ph)ur dioxide',
+    r'sul(?:f|ph)ites?|(?:metabi|bi)sul(?:f|ph)ites?|sul(?:f|ph)ur dioxide',
     r'sul(?:f|ph)ite',
   ),
   corn('Corn', 'CO', r'corn|maize|hominy|polenta', r'corn'),

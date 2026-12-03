@@ -45,7 +45,7 @@ class PantryPrintedLabel {
   static final _nutrition = RegExp(r'^nutrition facts\b', caseSensitive: false);
   static final _ingredients = RegExp(r'^ingredients?\b\s*:?\s*', caseSensitive: false);
   static final _claim = RegExp(
-    r'^(?:no\s+\w+\s+ingredients\b|'
+    r'^(?:(?:not|isn.t)\s+|no\s+\w+\s+ingredients\b|'
     r'may\s+contain\b|contains\b|allergen(?:s| information)?\b|'
     r'(?:produced|made|manufactured|processed)\b.*\b(?:facility|line|equipment|dedicated)\b)',
     caseSensitive: false,
@@ -64,11 +64,28 @@ class PantryPrintedLabel {
   static List<String> _lines(String text) => text.split(RegExp(r'\r?\n'))
       .map((line) => line.trim()).where((line) => line.isNotEmpty).take(140).toList();
 
+  // OCR can wrap "not" or a manufacturing qualifier onto its own line.
+  // Keep that qualifier attached; a fragment is not a product claim.
+  static List<String> _joinClaimQualifiers(List<String> lines) {
+    final qualifier = RegExp(
+      r'^(?:not(?:\s+certified)?|isn.t|(?:made|manufactured|processed|produced|packed)\s+(?:in|on|with)(?:\s+(?:a|an|the|dedicated))*)\s*:?$',
+      caseSensitive: false,
+    );
+    return [
+      for (var i = 0; i < lines.length; i++)
+        if (i + 1 < lines.length && qualifier.hasMatch(lines[i]) &&
+            DietaryCheck.isStandaloneFreeClaim(lines[i + 1]))
+          '${lines[i]} ${lines[++i]}'
+        else
+          lines[i],
+    ];
+  }
+
   static bool _claimLine(String line) =>
       _claim.hasMatch(line) || DietaryCheck.isStandaloneFreeClaim(line);
 
   static String frontClaims(String text) {
-    final lines = _lines(text);
+    final lines = _joinClaimQualifiers(_lines(text));
     final selected = <String>[];
     final wrapped = RegExp(r'^(?:may (?:also )?contain|contains?|allergens?)\s*:?$',
         caseSensitive: false);
@@ -84,7 +101,7 @@ class PantryPrintedLabel {
   }
 
   static Map<PantryLabelField, String> suggest(PantryPackagePanel panel, String text) {
-    final lines = _lines(text);
+    final lines = _joinClaimQualifiers(_lines(text));
     if (panel == PantryPackagePanel.directions) {
       final start = lines.indexWhere(_directionStart.hasMatch);
       if (start < 0) return const {};
