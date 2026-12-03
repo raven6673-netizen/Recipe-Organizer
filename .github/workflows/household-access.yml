@@ -43,3 +43,4 @@ jobs:
             docker exec -i "$POSTGRES_CONTAINER" \
               psql -U postgres -d postgres -X -v ON_ERROR_STOP=1 < "$file"
           done
+          bash supabase/test_support/concurrent_invite.sh
