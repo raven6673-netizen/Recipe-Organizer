@@ -87,6 +87,7 @@ class PantryLabelScanner {
 
   static Future<({String text, String? alignedNutrition})?> capture({
     bool alignNutrition = false,
+    bool fromGallery = false,
   }) async {
     final override = testCapture;
     if (override != null) {
@@ -94,7 +95,10 @@ class PantryLabelScanner {
       return text == null ? null : (text: text, alignedNutrition: null);
     }
     final photo = await ImagePicker().pickImage(
-      source: ImageSource.camera, maxWidth: 2400, maxHeight: 2400, imageQuality: 88,
+      source: fromGallery ? ImageSource.gallery : ImageSource.camera,
+      maxWidth: 2400,
+      maxHeight: 2400,
+      imageQuality: 88,
     );
     if (photo == null) return null;
     final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
@@ -118,7 +122,7 @@ class PantryLabelScanner {
       } finally {
         try {
           // Camera captures returned by image_picker are temporary cache files.
-          await File(photo.path).delete();
+          if (!fromGallery) await File(photo.path).delete();
         } on FileSystemException {
           // No image is saved to the pantry; the OS may evict any leftover cache.
         }
@@ -215,9 +219,19 @@ class PantryPanelReview extends StatefulWidget {
 
 class _PantryPanelReviewState extends State<PantryPanelReview> {
   final _form = GlobalKey<FormState>();
-  late final _fields = widget.panel == PantryPackagePanel.directions
-      ? [PantryLabelField.directions]
-      : [PantryLabelField.nutrition, PantryLabelField.ingredients, PantryLabelField.claims];
+  late final _fields = switch (widget.panel) {
+    PantryPackagePanel.directions => [PantryLabelField.directions],
+    PantryPackagePanel.claimsOnly => [PantryLabelField.claims],
+    PantryPackagePanel.ingredientsOnly => [
+      PantryLabelField.ingredients,
+      PantryLabelField.claims,
+    ],
+    _ => [
+      PantryLabelField.nutrition,
+      PantryLabelField.ingredients,
+      PantryLabelField.claims,
+    ],
+  };
   late final _controllers = _createControllers();
 
   Map<PantryLabelField, TextEditingController> _createControllers() {
@@ -254,6 +268,10 @@ class _PantryPanelReviewState extends State<PantryPanelReview> {
       key: _form,
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const Text('Check the text against the package. Blank fields leave your current entry unchanged.'),
+        if (widget.panel == PantryPackagePanel.ingredientsOnly)
+          const Text('If the Ingredients heading was missed, expand the scan text below and copy only the ingredients you can verify.'),
+        if (widget.panel == PantryPackagePanel.claimsOnly)
+          const Text('Only keep claims and warnings you can verify on the package.'),
         if (widget.panel == PantryPackagePanel.nutrition)
           const Text('OCR can misread numbers and warnings. Check the package itself for allergy decisions.'),
         for (final field in _fields) ...[

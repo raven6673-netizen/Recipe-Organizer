@@ -14,6 +14,8 @@ enum PantryLabelField {
 enum PantryPackagePanel {
   front('Front of package'),
   nutrition('Nutrition and ingredients'),
+  ingredientsOnly('Ingredients only'),
+  claimsOnly('Claims and warnings'),
   directions('Cooking directions'),
   wraparound('Ingredients around a can (multiple photos)');
 
@@ -44,16 +46,16 @@ class PantryPrintedLabel {
   }
 
   static final _nutrition = RegExp(r'^nutrition facts\b', caseSensitive: false);
-  static final _ingredients = RegExp(r'^ingredients?\b\s*:?\s*', caseSensitive: false);
+  static final _ingredients = RegExp(r'^(?:[iIlL1]ngredients?)\b\s*[:;]?\s*', caseSensitive: false);
   static final _claim = RegExp(
     r'^(?:(?:not|isn.t)\s+|no\s+\w+\s+ingredients\b|'
-    r'may\s+contain\b|contains\b|allergen(?:s| information)?\b|'
+    r'may\s+(?:also\s+)?contain\b|contains\b|allergen(?:s| information)?\b|'
     r'(?:produced|made|manufactured|processed)\b.*\b(?:facility|line|equipment|dedicated)\b)',
     caseSensitive: false,
   );
   static final _footer = RegExp(
     r'^(?:distributed by|imported by|manufactured by|made in|filled at least|product sold by|'
-    r'product may settle|for recipe inspiration|scan the code|visit\b|call\b|@|https?://|www\.)',
+    r'product may settle|for nutrition information\b|for recipe inspiration|scan the code|visit\b|call\b|@|https?://|www\.)',
     caseSensitive: false,
   );
   static final _directionStart = RegExp(
@@ -64,6 +66,27 @@ class PantryPrintedLabel {
 
   static List<String> _lines(String text) => text.split(RegExp(r'\r?\n'))
       .map((line) => line.trim()).where((line) => line.isNotEmpty).take(140).toList();
+
+  static List<String> _joinWrappedFreeClaims(List<String> lines) {
+    final free = RegExp(r'^[-‐‑–]?\s*free[.!]*$', caseSensitive: false);
+    final endingDash = RegExp(r'\s*[-‐‑–]\s*$');
+    final startDash = RegExp(r'^[-‐‑–]\s*');
+    final joined = <String>[];
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      if (i + 1 < lines.length && free.hasMatch(lines[i + 1])) {
+        final candidate = '${line.replaceFirst(endingDash, '')} '
+            '${lines[i + 1].replaceFirst(startDash, '')}';
+        if (DietaryCheck.isStandaloneFreeClaim(candidate)) {
+          joined.add(candidate);
+          i++;
+          continue;
+        }
+      }
+      joined.add(line);
+    }
+    return joined;
+  }
 
   // OCR can wrap "not" or a manufacturing qualifier onto its own line.
   // Keep that qualifier attached; a fragment is not a product claim.
@@ -91,7 +114,7 @@ class PantryPrintedLabel {
       DietaryCheck.isStandaloneFreeClaim(line);
 
   static String frontClaims(String text) {
-    final lines = _joinClaimQualifiers(_lines(text));
+    final lines = _joinClaimQualifiers(_joinWrappedFreeClaims(_lines(text)));
     final selected = <String>[];
     final wrapped = RegExp(r'^(?:may (?:also )?contain|contains?|allergens?)\s*:?$',
         caseSensitive: false);
@@ -107,7 +130,19 @@ class PantryPrintedLabel {
   }
 
   static Map<PantryLabelField, String> suggest(PantryPackagePanel panel, String text) {
-    final lines = _joinClaimQualifiers(_lines(text));
+    if (panel == PantryPackagePanel.claimsOnly) {
+      final claims = frontClaims(text);
+      return claims.isEmpty ? const {} : {PantryLabelField.claims: claims};
+    }
+    if (panel == PantryPackagePanel.ingredientsOnly) {
+      final fields = suggest(PantryPackagePanel.nutrition, text);
+      return {for (final field in [
+        PantryLabelField.ingredients,
+        PantryLabelField.claims,
+      ]) if (fields[field] case final value?) field: value};
+    }
+    final separated = _splitInlineWarnings(text);
+    final lines = _joinClaimQualifiers(_joinWrappedFreeClaims(_lines(separated)));
     if (panel == PantryPackagePanel.directions) {
       final start = lines.indexWhere(_directionStart.hasMatch);
       if (start < 0) return const {};
@@ -136,8 +171,10 @@ class PantryPrintedLabel {
       if (active == PantryLabelField.nutrition) nutrition.add(line);
       if (active == PantryLabelField.ingredients) ingredients.add(line);
       if (active == PantryLabelField.claims) {
-        // Unheaded address/marketing text is not automatically a claim.
-        if (_claimLine(line) || (claims.isNotEmpty && !claims.last.endsWith('.'))) {
+        // A standalone badge ends its own statement, even without a period.
+        if (_claimLine(line) ||
+            (claims.isNotEmpty && !claims.last.endsWith('.') &&
+                !DietaryCheck.isStandaloneFreeClaim(claims.last))) {
           claims.add(line);
         } else {
           active = null;
@@ -156,10 +193,7 @@ class PantryPrintedLabel {
   static ({String ingredients, String warnings, bool hasHeading}) ingredientsPhoto(
     String text,
   ) {
-    final separated = text.replaceAllMapped(
-      RegExp(r'([.;])\s+(?=(?:contains|may\s+contain)\s*:)', caseSensitive: false),
-      (match) => '${match[1]}\n',
-    );
+    final separated = _splitInlineWarnings(text);
     final lines = _lines(separated);
     final hasHeading = lines.any(_ingredients.hasMatch);
     final input = hasHeading ? separated : 'Ingredients:\n$separated';
@@ -174,6 +208,25 @@ class PantryPrintedLabel {
       warnings: warnings,
       hasHeading: hasHeading,
     );
+  }
+
+  static String _splitInlineWarnings(String text) => text.replaceAllMapped(
+    RegExp(
+      r'([.;])\s+(?=(?:contains|may\s+(?:also\s+)?contain)\s*:)',
+      caseSensitive: false,
+    ),
+    (match) => '${match[1]}\n',
+  );
+
+  /// Keep previous reviewed warnings instead of replacing them with a side photo.
+  /// Do not split multi-line warnings into independent statements.
+  static String? mergeClaims(String previous, String reviewed) {
+    final blocks = <String>{
+      ...previous.trim().split(RegExp(r'\n[ \t]*\n')),
+      reviewed.trim(),
+    }..remove('');
+    final combined = blocks.join('\n\n');
+    return combined.length <= maxLength ? combined : null;
   }
 
   static String _bounded(Iterable<String> lines) {

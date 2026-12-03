@@ -466,7 +466,7 @@ class _PantryEditorState extends State<_PantryEditor> {
     if (mounted && date != null) setState(() => _expiry = PantryItem.dateKey(date));
   }
 
-  Future<void> _scanPrintedLabel() async {
+  Future<void> _scanPrintedLabel({bool fromGallery = false}) async {
     if (_saving || _lookingUp || _readingLabel) return;
     final panel = await showDialog<PantryPackagePanel>(
       context: context,
@@ -474,10 +474,11 @@ class _PantryEditorState extends State<_PantryEditor> {
         title: const Text('Which package panel?'),
         children: [
           for (final panel in PantryPackagePanel.values)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, panel),
-              child: Text(panel.title),
-            ),
+            if (!fromGallery || panel != PantryPackagePanel.wraparound)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, panel),
+                child: Text(panel.title),
+              ),
         ],
       ),
     );
@@ -499,6 +500,7 @@ class _PantryEditorState extends State<_PantryEditor> {
       }
       final capture = await PantryLabelScanner.capture(
         alignNutrition: panel == PantryPackagePanel.nutrition,
+        fromGallery: fromGallery,
       );
       if (!mounted || capture == null) return;
       final text = capture.text;
@@ -513,10 +515,17 @@ class _PantryEditorState extends State<_PantryEditor> {
             alignedNutrition: capture.alignedNutrition),
         );
         if (!mounted || reviewed == null || reviewed.isEmpty) return;
+        var keptAll = true;
         for (final entry in reviewed.entries) {
-          _printed[entry.key]!.text = entry.value;
+          if (entry.key == PantryLabelField.claims) {
+            keptAll = _addReviewedClaims(entry.value);
+          } else {
+            _printed[entry.key]!.text = entry.value;
+          }
         }
-        setState(() => _labelMessage = 'Reviewed panel text added to the draft. Save the item to keep it.');
+        setState(() => _labelMessage = keptAll
+            ? 'Reviewed panel text added. Save the item to keep it.'
+            : 'Existing warnings were kept. Review the new text in Printed package details; both scans were too long to combine.');
         return;
       }
       final options = PantryLabelOptions.fromText(text);
@@ -531,21 +540,28 @@ class _PantryEditorState extends State<_PantryEditor> {
       if (fields.name?.isNotEmpty == true) _name.text = fields.name!;
       if (fields.brand?.isNotEmpty == true) _brand.text = fields.brand!;
       if (fields.size?.isNotEmpty == true) _packageSize.text = fields.size!;
-      if (fields.claims?.isNotEmpty == true) {
-        final controller = _printed[PantryLabelField.claims]!;
-        final existing = controller.text.trim();
-        final combined = <String>{...existing.split('\n').where((line) => line.isNotEmpty),
-          ...fields.claims!.split('\n')}.join('\n');
-        if (combined.length <= PantryPrintedLabel.maxLength) controller.text = combined;
-      }
-      setState(() => _labelMessage = 'Label details added to the draft. Check them before saving.');
+      final claims = fields.claims;
+      final keptAll = claims == null || claims.isEmpty || _addReviewedClaims(claims);
+      setState(() => _labelMessage = keptAll
+          ? 'Label details added to the draft. Check them before saving.'
+          : 'Existing warnings were kept. The new and old claims were too long to combine.');
     } catch (_) {
       if (mounted) {
-        setState(() => _labelMessage = 'Could not read the label. Check camera access or type the details.');
+        setState(() => _labelMessage = fromGallery
+            ? 'Could not read the photo. Try another photo or type the details.'
+            : 'Could not read the label. Check camera access or type the details.');
       }
     } finally {
       if (mounted) setState(() => _readingLabel = false);
     }
+  }
+
+  bool _addReviewedClaims(String text) {
+    final controller = _printed[PantryLabelField.claims]!;
+    final merged = PantryPrintedLabel.mergeClaims(controller.text, text);
+    if (merged == null) return false;
+    controller.text = merged;
+    return true;
   }
 
   Future<void> _lookupProduct() async {
@@ -622,10 +638,24 @@ class _PantryEditorState extends State<_PantryEditor> {
       key: _form,
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
-          OutlinedButton.icon(
-            onPressed: _saving || _readingLabel || _lookingUp ? null : _scanPrintedLabel,
-            icon: const Icon(Icons.document_scanner_outlined),
-            label: Text(_readingLabel ? 'Reading label…' : 'Scan package label'),
+          Wrap(
+            spacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _saving || _readingLabel || _lookingUp
+                    ? null
+                    : () => _scanPrintedLabel(),
+                icon: const Icon(Icons.document_scanner_outlined),
+                label: Text(_readingLabel ? 'Reading label…' : 'Scan package label'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _saving || _readingLabel || _lookingUp
+                    ? null
+                    : () => _scanPrintedLabel(fromGallery: true),
+                icon: const Icon(Icons.photo_outlined),
+                label: const Text('Use package photo'),
+              ),
+            ],
           ),
         if (_labelMessage != null)
           Semantics(liveRegion: true, child: Text(_labelMessage!)),
