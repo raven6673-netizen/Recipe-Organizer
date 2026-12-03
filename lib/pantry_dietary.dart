@@ -28,6 +28,9 @@ class PantryDietary {
     r'facilit(?:y|ies)|equipment|handles|cross[ -]contact|traces of)\b',
     caseSensitive: false,
   );
+  static final _processStatement = RegExp(
+    r'^\s*(?:made|manufactured|processed|produced|packed)\b', caseSensitive: false,
+  );
   static final _negatedFree = RegExp(
     r'\b(?:not|isn.t|non)[ -]+(?:certified\s+)?(?:gluten|dairy)[\s‐‑–-]*free\b',
     caseSensitive: false,
@@ -68,7 +71,8 @@ class PantryDietary {
         final cleanNegation = section.replaceAll(_negatedFree, ' ');
         final isAdvisory = _warning.hasMatch(cleanNegation);
         if (negated) advisory = true;
-        if (claimField && !isAdvisory && freeClaim.hasMatch(cleanNegation)) {
+        if (claimField && !isAdvisory && !_processStatement.hasMatch(cleanNegation) &&
+            freeClaim.hasMatch(cleanNegation)) {
           printedClaim = true;
         }
         var evidence = cleanNegation.replaceAll(freeClaim, ' ')

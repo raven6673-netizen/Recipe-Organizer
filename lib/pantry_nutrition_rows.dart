@@ -58,7 +58,7 @@ class PantryNutritionFacts extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (text.trim().isEmpty) return const Text('No Nutrition Facts recorded.');
-    final serving = RegExp(r'^serving size\s*:?\s+\S', caseSensitive: false);
+    final serving = RegExp(r'^serving\s+size(?:\s*:\s*|\s+)\S', caseSensitive: false);
     final count = RegExp(r'^(?:about\s+)?\d+(?:[.,]\d+)?\s+servings?\s+per\s+',
         caseSensitive: false);
     final heading = text.split(RegExp(r'\r?\n')).map((line) => line.trim())

@@ -19,6 +19,8 @@ void main() {
     expect(flags(ingredients: 'Rice flour, coconut milk').gluten, PantryDietFlag.noClaim);
     expect(flags(ingredients: 'Rice flour, coconut milk').dairy, PantryDietFlag.noClaim);
     expect(flags(claims: 'No wheat ingredients').gluten, PantryDietFlag.noClaim);
+    expect(flags(claims: 'Produced on a dedicated gluten free line.').gluten,
+        PantryDietFlag.noClaim);
     expect(flags(claims: 'Lactose-free', ingredients: 'Lactose-free milk').dairy,
         PantryDietFlag.ingredient);
   });
