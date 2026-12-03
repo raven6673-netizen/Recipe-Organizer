@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'pantry_manufacturer_import.dart';
 import 'pantry_manufacturer_source.dart';
 
 class PantryManufacturerLinks {
@@ -71,6 +72,8 @@ class _PantryManufacturerDialogState extends State<PantryManufacturerDialog> {
     final product = widget.product;
     final search = PantryManufacturerSource.webSearch(product);
     final page = PantryManufacturerSource.productPage(_url.text);
+    final hint = PantryManufacturerSource.parentHint(widget.product);
+    final official = PantryManufacturerSource.officialLabelSearch(widget.product);
     final identity = [
       if (product.brand.isNotEmpty) 'Brand: ${product.brand}',
       if (product.name.isNotEmpty) 'Product: ${product.name}',
@@ -115,6 +118,21 @@ class _PantryManufacturerDialogState extends State<PantryManufacturerDialog> {
                 onPressed: () => PantryManufacturerLinks.openOrShow(context, page),
                 icon: const Icon(Icons.open_in_new),
                 label: Text('Open ${page.host} to check'),
+              ),
+            if (page != null && PantryManufacturerImport.supportedPage(_url.text) == null)
+              const Text('This page can be saved for reference, but it does not support direct import.'),
+            if (hint != null) ...[
+              Text('Parent company: ${hint.parent}'),
+              TextButton(
+                onPressed: () => PantryManufacturerLinks.openOrShow(context, Uri.parse(hint.directoryUrl)),
+                child: const Text('Open company information'),
+              ),
+            ],
+            if (official != null)
+              TextButton.icon(
+                onPressed: () => PantryManufacturerLinks.openOrShow(context, official),
+                icon: const Icon(Icons.search),
+                label: const Text('Search official product labels'),
               ),
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,

@@ -35,7 +35,7 @@ class _PantryManufacturerImportDialogState extends State<PantryManufacturerImpor
               if (snapshot.hasError)
                 const Text('Could not read both sections for one product. Open the manufacturer page in your browser or enter the details from the package. Nothing was changed.')
               else if (draft == null)
-                const Text('Reading the saved Campbell’s product page…')
+                const Text('Reading the saved product page…')
               else ...[
                 Text(draft.title, style: Theme.of(context).textTheme.titleMedium),
                 if (draft.size.isNotEmpty) Text('Website package: ${draft.size}'),
@@ -57,7 +57,7 @@ class _PantryManufacturerImportDialogState extends State<PantryManufacturerImpor
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('This website label matches my product and package'),
-                    subtitle: const Text('It will be kept separately from the printed label and will not change allergen badges.'),
+                    subtitle: const Text('Website warnings will be shown separately and won’t override the printed label.'),
                     value: _checked,
                     onChanged: (value) => setState(() => _checked = value == true),
                   ),

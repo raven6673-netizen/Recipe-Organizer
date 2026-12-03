@@ -5,7 +5,48 @@ typedef PantryProductIdentity = ({
   String barcode,
 });
 
+class PantryManufacturerHint {
+  const PantryManufacturerHint(this.parent, this.labelSite, this.directoryUrl);
+
+  final String parent, labelSite, directoryUrl;
+}
+
 class PantryManufacturerSource {
+  static const _pepsi = PantryManufacturerHint(
+    'PepsiCo', 'smartlabel.pepsico.info', 'https://www.pepsico.com/brands',
+  );
+  static const _campbell = PantryManufacturerHint(
+    'The Campbell’s Company', 'www.campbells.com', 'https://www.thecampbellscompany.com/',
+  );
+  static const _parentByBrand = {
+    'cheetos': _pepsi,
+    'lays': _pepsi,
+    'fritos': _pepsi,
+    'doritos': _pepsi,
+    'tostitos': _pepsi,
+    'campbells': _campbell,
+  };
+
+  static String _brandKey(String value) =>
+      value.toLowerCase().replaceAll(RegExp(r"['’]"), '').trim();
+
+  /// A small verified US brand directory, not an inference about a store or
+  /// private-label item's manufacturer.
+  static PantryManufacturerHint? parentHint(PantryProductIdentity product) {
+    if (product.brand.isNotEmpty) return _parentByBrand[_brandKey(product.brand)];
+    final first = _brandKey(product.name).split(RegExp(r'\s+')).first;
+    return _parentByBrand[first];
+  }
+
+  static Uri? officialLabelSearch(PantryProductIdentity product) {
+    final hint = parentHint(product);
+    if (hint == null) return null;
+    final search = webSearch(product);
+    if (search == null) return null;
+    return Uri.https('www.google.com', '/search', {
+      'q': 'site:${hint.labelSite} ${search.queryParameters['q']}',
+    });
+  }
   static const maxLength = 1500;
   static final _unsafe = RegExp(r'[\x00-\x20\x7f\\]');
   static final _domain = RegExp(

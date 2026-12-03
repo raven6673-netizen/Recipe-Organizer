@@ -140,6 +140,12 @@ class _PantryState extends State<Pantry> {
     final label = item.printedLabel;
     final watched = DietaryScope.selection(context);
     final page = PantryManufacturerSource.productPage(item.manufacturerUrl);
+    final canImport = PantryManufacturerImport.supportedPage(item.manufacturerUrl) != null;
+    final product = PantryManufacturerSource.identity(
+      name: item.name, brand: item.brand, packageSize: item.packageSize,
+    );
+    final parent = PantryManufacturerSource.parentHint(product);
+    final officialSearch = PantryManufacturerSource.officialLabelSearch(product);
 
     final action = await showDialog<_FactsAction>(
       context: context,
@@ -154,19 +160,29 @@ class _PantryState extends State<Pantry> {
             PantryNutritionFacts(text: label[PantryLabelField.nutrition] ?? '', showTitle: false),
             const SizedBox(height: 12),
             Text('Manufacturer source', style: Theme.of(context).textTheme.titleMedium),
+            if (parent != null) Text('Parent company: ${parent.parent}'),
+            if (officialSearch != null)
+              TextButton.icon(
+                onPressed: () => PantryManufacturerLinks.openOrShow(context, officialSearch),
+                icon: const Icon(Icons.search),
+                label: const Text('Search official product labels'),
+              ),
             if (page != null) ...[
               TextButton.icon(
                 onPressed: () => PantryManufacturerLinks.openOrShow(context, page),
                 icon: const Icon(Icons.open_in_new),
-                label: Text('Open manufacturer product page (${page.host})'),
+                label: Text('Open product page (${page.host})'),
               ),
-              const Text('Check website information against the exact package.'),
+              if (canImport)
+                const Text('Check website information against the exact package.')
+              else
+                const Text('Link saved for reference only. Direct import supports Campbell’s and PepsiCo SmartLabel product pages.'),
             ],
             TextButton(
               onPressed: () => Navigator.pop(context, _FactsAction.editLink),
               child: Text(page == null ? 'Find or add manufacturer page' : 'Edit manufacturer link'),
             ),
-            if (PantryManufacturerImport.supportedPage(item.manufacturerUrl) != null && item.id != null)
+            if (canImport && item.id != null)
               TextButton.icon(
                 onPressed: () => Navigator.pop(context, _FactsAction.importWebsite),
                 icon: const Icon(Icons.download_outlined),
