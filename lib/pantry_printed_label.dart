@@ -82,8 +82,13 @@ class PantryPrintedLabel {
     ];
   }
 
+  static final _ingredientLimit = RegExp(
+    r'^contains?\s+(?:(?:less|no more)\s+than\s+)?[0-9]+(?:[.,][0-9]+)?\s*%',
+    caseSensitive: false,
+  );
   static bool _claimLine(String line) =>
-      _claim.hasMatch(line) || DietaryCheck.isStandaloneFreeClaim(line);
+      (_claim.hasMatch(line) && !_ingredientLimit.hasMatch(line)) ||
+      DietaryCheck.isStandaloneFreeClaim(line);
 
   static String frontClaims(String text) {
     final lines = _joinClaimQualifiers(_lines(text));
@@ -151,9 +156,13 @@ class PantryPrintedLabel {
   static ({String ingredients, String warnings, bool hasHeading}) ingredientsPhoto(
     String text,
   ) {
-    final lines = _lines(text);
+    final separated = text.replaceAllMapped(
+      RegExp(r'([.;])\s+(?=(?:contains|may\s+contain)\s*:)', caseSensitive: false),
+      (match) => '${match[1]}\n',
+    );
+    final lines = _lines(separated);
     final hasHeading = lines.any(_ingredients.hasMatch);
-    final input = hasHeading ? text : 'Ingredients:\n$text';
+    final input = hasHeading ? separated : 'Ingredients:\n$separated';
     final fields = suggest(PantryPackagePanel.nutrition, input);
     final rawWarnings = fields[PantryLabelField.claims] ?? '';
     // Do not turn a cropped fragment into a new positive free-from claim.

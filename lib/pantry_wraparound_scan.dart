@@ -71,6 +71,7 @@ class _PantryWraparoundScanState extends State<PantryWraparoundScan> {
         draft: PantryWraparoundDraft.fromPhotos(_photos),
         existingWarnings: widget.existingWarnings,
         isSweep: _sweepCount > 0,
+        sourceSections: List.unmodifiable(_photos),
       ),
     );
     if (mounted && reviewed != null) Navigator.pop(context, reviewed);
@@ -134,9 +135,15 @@ class _PantryWraparoundScanState extends State<PantryWraparoundScan> {
 }
 
 class _WraparoundReview extends StatefulWidget {
-  const _WraparoundReview({required this.draft, required this.existingWarnings, required this.isSweep});
+  const _WraparoundReview({
+    required this.draft,
+    required this.existingWarnings,
+    required this.isSweep,
+    required this.sourceSections,
+  });
   final PantryWraparoundDraft draft;
   final bool isSweep;
+  final List<String> sourceSections;
   final String existingWarnings;
 
   @override
@@ -186,7 +193,7 @@ class _WraparoundReviewState extends State<_WraparoundReview> {
             if (widget.draft.unmatchedPhotos.isNotEmpty)
               Text('Could not match the overlap before ${widget.isSweep ? 'section(s)' : 'photo(s)'} '
                   '${widget.draft.unmatchedPhotos.join(', ')}. '
-                  'Look for missing or repeated words, or go back and capture more text.'),
+                  'Both reads are kept. Compare them below before editing the combined text.'),
             TextFormField(
               controller: _ingredients,
               onChanged: (_) => setState(() => _checked = false),
@@ -205,6 +212,22 @@ class _WraparoundReviewState extends State<_WraparoundReview> {
               maxLines: 4,
               validator: (value) => _lengthError(value ?? ''),
             ),
+            if (widget.draft.unmatchedPhotos.isNotEmpty)
+              ExpansionTile(
+                title: const Text('Compare text at uncertain joins'),
+                children: [
+                  for (final after in widget.draft.unmatchedPhotos) ...[
+                    ListTile(
+                      title: Text('Read before section $after'),
+                      subtitle: SelectableText(widget.sourceSections[after - 2]),
+                    ),
+                    ListTile(
+                      title: Text('Section $after'),
+                      subtitle: SelectableText(widget.sourceSections[after - 1]),
+                    ),
+                  ],
+                ],
+              ),
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('I checked the full ingredient list and warnings against the can'),

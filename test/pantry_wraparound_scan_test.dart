@@ -42,6 +42,55 @@ void main() {
     expect(draft.warnings, 'Contains: sesame.');
   });
 
+  test('matches through case, missing commas and different line breaks', () {
+    final draft = PantryWraparoundDraft.fromPhotos([
+      'INGREDIENTS: Tomato puree, vegetable broth, sea salt',
+      'VEGETABLE\nBROTH sea salt, black pepper.',
+    ]);
+    expect(draft.ingredients, 'Tomato puree, vegetable broth, sea salt, black pepper.');
+    expect(draft.unmatchedPhotos, isEmpty);
+  });
+
+  test('merges matching horizontal slices row by row', () {
+    final draft = PantryWraparoundDraft.fromPhotos([
+      'Ingredients: Tomato puree, vegetable broth,\nChickpea flour, roasted garlic,',
+      'vegetable broth, sea salt,\nroasted garlic, black pepper.',
+    ]);
+    expect(draft.ingredients, 'Tomato puree, vegetable broth, sea salt,\n'
+        'Chickpea flour, roasted garlic, black pepper.');
+    expect(draft.unmatchedPhotos, isEmpty);
+  });
+
+  test('ignores a narrower reread but keeps a conflicting ingredient spelling', () {
+    final draft = PantryWraparoundDraft.fromPhotos([
+      'Ingredients: Tomato puree, vegetable broth, red peppers, sea salt,',
+      'vegetable broth, red peppers',
+      'red peppers, pea salt, whey.',
+    ]);
+    expect(draft.ingredients, 'Tomato puree, vegetable broth, red peppers, sea salt,\n\n'
+        'red peppers, pea salt, whey.');
+    expect(draft.unmatchedPhotos, [3]);
+  });
+
+  test('does not invent a join when numbers or brackets disagree', () {
+    final draft = PantryWraparoundDraft.fromPhotos([
+      'Ingredients: Water, vegetable broth (1.25%, milk)',
+      'vegetable broth 125% milk, salt.',
+    ]);
+    expect(draft.unmatchedPhotos, [2]);
+    expect(draft.ingredients, contains('1.25%, milk)'));
+    expect(draft.ingredients, contains('125% milk'));
+  });
+
+  test('keeps percentage continuations and separates an inline printed warning', () {
+    final draft = PantryWraparoundDraft.fromPhotos([
+      'Ingredients: Tomatoes, water.\nContains less than 2% of salt. Contains: Milk.',
+      'CONTAINS: MILK.',
+    ]);
+    expect(draft.ingredients, 'Tomatoes, water.\nContains less than 2% of salt.');
+    expect(draft.warnings, 'Contains: Milk.');
+  });
+
   testWidgets('pantry captures multiple photos, reviews, and saves draft text',
       (tester) async {
     tester.view.devicePixelRatio = 1;
