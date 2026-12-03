@@ -1,10 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:recipe_organizer/cloud_households_api.dart';
+import 'package:recipe_organizer/household_sync_client.dart';
 import 'package:sqlite3/sqlite3.dart';
-
-import '../lib/cloud_households_api.dart';
-import '../lib/household_sync_client.dart';
 
 const _loopbackHosts = {'127.0.0.1', 'localhost'};
 const _previewProject = 'https://abcdefghijklmnopqrst.supabase.co';
