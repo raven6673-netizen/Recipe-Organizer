@@ -139,6 +139,8 @@ class HouseholdStorage {
   @visibleForTesting
   static Directory? testDirectory;
 
+  static bool get usingTestDirectory => testDirectory != null;
+
   static Future<Directory> directory(int id) async {
     _validate(id);
     final support = testDirectory ?? await getApplicationSupportDirectory();

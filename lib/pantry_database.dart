@@ -207,7 +207,7 @@ class PantryStore {
   static Future<PantryDatabase> open({int householdId = 0}) async {
     final override = testDatabase;
     if (householdId == 0 && override != null) return override;
-    if (HouseholdStorage.testDirectory != null) return _openFile(householdId);
+    if (HouseholdStorage.usingTestDirectory) return _openFile(householdId);
     final pending = _opening.putIfAbsent(
       householdId,
       () => _openFile(householdId),

@@ -111,7 +111,7 @@ class RecipeStore {
   Future<RecipeDatabase> database() async {
     final override = testDatabase;
     if (householdId == 0 && override != null) return override;
-    if (HouseholdStorage.testDirectory != null) return _open();
+    if (HouseholdStorage.usingTestDirectory) return _open();
     final pending = _opening.putIfAbsent(householdId, _open);
     try {
       return await pending;
