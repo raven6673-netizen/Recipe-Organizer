@@ -5,6 +5,7 @@ import 'dietary_preferences.dart';
 import 'local_households.dart';
 import 'local_households_page.dart';
 import 'pantry.dart';
+import 'offline_sync_demo_page.dart';
 
 void main() => runApp(const RecipeOrganizer());
 
@@ -147,6 +148,19 @@ class _KitchenHomeState extends State<KitchenHome> {
               subtitle: const Text('Choose the flags shown in Pantry and Recipes'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => DietaryScope.open(context),
+            ),
+          ),
+          if (households.ready && selected == 4) Card(
+            child: ListTile(
+              leading: const Icon(Icons.sync_problem_outlined),
+              title: const Text('Offline sync demo'),
+              subtitle: const Text('Queue an edit and compare conflicting versions'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => const OfflineSyncDemoPage(),
+                ),
+              ),
             ),
           ),
           if (selected == 0) ...[

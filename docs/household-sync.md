@@ -82,8 +82,24 @@ persist applied changes and the cursor atomically. Deletions are recorded as
 tombstones; a user can recover an older payload by intentionally putting it
 back against the current revision. Historical versions retain their payload
 and the actor ID, so retention and account-deletion behavior need a separate
-review before production. There is no live deployment, client queue, sync
-screen, conflict dialog or record upload in this slice.
+review before production. There is no live deployment or record upload. The app's offline sync demo has a
+simulated queue and conflict screen, not a production sync client.
+
+## Offline conflict demo (app preview)
+
+Open **Household → Offline sync demo**. Queue a quantity edit for the sample
+item, simulate another device changing it, enable the simulated connection,
+and tap **Sync now**. The demo shows both quantities before asking which to
+keep. **Keep my edit** queues a new operation based on the reviewed revision;
+tap **Sync now** again to send it. If the shared version changed again, the
+demo asks again. **Keep shared edit** drops only the sample queued edit.
+
+The demo uses a dedicated, on-device SQLite file. A queued edit persists
+across closing and reopening the app. The optional **Simulate lost reply**
+action commits the simulated edit but leaves the queued operation in place;
+retrying the same operation does not duplicate it. **Reset demo** clears only
+synthetic data. None of these controls connects to a cloud service, changes
+local household data, or stores personalized records.
 
 ## Cloud gates before syncing private data
 
