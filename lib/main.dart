@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'cloud_households_page.dart';
 import 'cookbook.dart';
 import 'dietary_preferences.dart';
+import 'household_share_review.dart';
 import 'local_households.dart';
 import 'local_households_page.dart';
 import 'pantry.dart';
@@ -159,6 +160,19 @@ class _KitchenHomeState extends State<KitchenHome> {
               onTap: () => Navigator.of(context).push<void>(
                 MaterialPageRoute(
                   builder: (_) => const OfflineSyncDemoPage(),
+                ),
+              ),
+            ),
+          ),
+          if (households.ready && selected == 4) Card(
+            child: ListTile(
+              leading: const Icon(Icons.fact_check_outlined),
+              title: const Text('Share review demo'),
+              subtitle: const Text('Review exactly which records would be copied'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => const HouseholdShareReviewDemo(),
                 ),
               ),
             ),

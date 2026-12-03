@@ -142,6 +142,22 @@ This check does not validate a hosted tenant, Google or Microsoft OAuth,
 membership revalidation for the eventual live cache screen, or onboarding and
 upload consent. It does not alter the Android preview.
 
+## Opt-in sharing review (sample-only app preview)
+
+Open **Household → Share review demo**. Choose a sample source and destination,
+then explicitly select records. Nothing is selected automatically. Changing
+either household clears the selection so approval cannot carry across a
+destination or source change. The review shows the exact text and quantities
+that will be copied and requires confirmation again. Copying is sample-only,
+doesn't overwrite previous entries, and is reset when the screen closes.
+
+The plan is an immutable snapshot, not standing consent to future sync.
+There is no pantry or cookbook access in the preview. Before wiring live
+enrollment, map stable local and cloud identities, revalidate membership and
+the approved payload, and test partial upload recovery and safe sign-out.
+Photos, scanned package text, allergen preferences, and unselected records
+are outside this text-only contract.
+
 ## Cloud gates before syncing private data
 
 - Add opt-in account setup (email/password, Google, Microsoft); persist

@@ -1,7 +1,7 @@
-name: Android offline sync demo preview
+name: Android share review preview
 on:
   push:
-    branches: [feature/offline-sync-conflict-preview]
+    branches: [feature/household-share-review-preview]
     paths:
       - '.github/workflows/android-online-lookup-preview.yml'
       - 'lib/**'
@@ -15,6 +15,7 @@ on:
       - 'test/pantry_separate_panels_test.dart'
       - 'test/cloud_households_preview_test.dart'
       - 'test/offline_sync_demo_test.dart'
+      - 'test/household_share_review_test.dart'
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   preview:
-    if: github.ref == 'refs/heads/feature/offline-sync-conflict-preview'
+    if: github.ref == 'refs/heads/feature/household-share-review-preview'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,13 +50,13 @@ jobs:
           source = gradle.read_text()
           old = 'applicationId = "com.recipeorganizer.recipe_organizer"'
           assert source.count(old) == 1
-          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.offlinesyncdemopreview"'))
+          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.sharereviewpreview"'))
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           source = manifest.read_text()
           label = 'android:label="recipe_organizer"'
           assert source.count(label) == 1
-          source = source.replace(label, 'android:label="Recipe Organizer Offline Sync Preview"')
+          source = source.replace(label, 'android:label="Recipe Organizer Share Review Preview"')
           if 'android.permission.INTERNET' not in source:
               assert source.count("<application") == 1
               source = source.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application')
@@ -83,12 +84,12 @@ jobs:
           tool="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)/aapt"
           apk=build/app/outputs/flutter-apk/app-debug.apk
           "$tool" dump badging "$apk" > badging.txt
-          grep -F "package: name='com.recipeorganizer.recipe_organizer.offlinesyncdemopreview'" badging.txt
-          grep -Fx "application-label:'Recipe Organizer Offline Sync Preview'" badging.txt
+          grep -F "package: name='com.recipeorganizer.recipe_organizer.sharereviewpreview'" badging.txt
+          grep -Fx "application-label:'Recipe Organizer Share Review Preview'" badging.txt
           grep -Fx "uses-permission: name='android.permission.INTERNET'" badging.txt
-          cp "$apk" RecipeOrganizer-Offline-Sync-Preview.apk
+          cp "$apk" RecipeOrganizer-Share-Review-Preview.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: android-offline-sync-preview
-          path: RecipeOrganizer-Offline-Sync-Preview.apk
+          name: android-share-review-preview
+          path: RecipeOrganizer-Share-Review-Preview.apk
           if-no-files-found: error
