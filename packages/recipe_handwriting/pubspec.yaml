@@ -1,0 +1,16 @@
+name: recipe_handwriting
+description: Offline Android handwriting reader for Recipe Organizer.
+publish_to: none
+version: 0.0.1
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+  flutter: '>=3.22.0'
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.recipeorganizer.handwriting
+        pluginClass: RecipeHandwritingPlugin

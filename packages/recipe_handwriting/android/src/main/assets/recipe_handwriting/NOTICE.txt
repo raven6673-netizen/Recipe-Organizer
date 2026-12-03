@@ -1,0 +1,5 @@
+PaddleOCR Android SDK copyright 2026 PaddlePaddle Authors; Apache License 2.0.
+Source: https://github.com/PaddlePaddle/PaddleOCR/tree/dab3fe35379033fdcb2d0e9572fac0b36c9a9ebf/deploy/ppocr-android/ppocr-sdk
+Models: PaddlePaddle PP-OCRv6 tiny detection and small recognition, Apache License 2.0.
+https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx
+https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx

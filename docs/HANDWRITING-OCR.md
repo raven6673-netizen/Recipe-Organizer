@@ -18,3 +18,9 @@ Do not ship these candidates as automatic handwriting import. Until a reader cle
 2. Score exact ingredients and amounts, including missing items, and exact temperature, duration, sizes, and order. Equivalence such as `½` and `1/2` is fine; `12` is not. Do not use average text confidence to accept a change to a quantity.
 3. Compare against the existing approach on the same photos. Require user review even for the best reader. Check that ambiguous or absent values remain clearly marked rather than silently guessed.
 4. Measure installation size, memory, and latency on a physical target Android device in airplane mode before enabling the feature.
+
+## Optional Android handwriting mode
+
+**Try handwritten text (offline)** uses the benchmarked PaddleOCR v6 tiny detector and small recognizer. It is never the default or an automatic import. Before inference the user sees the accuracy and privacy warning. Before copying any draft, the user must review the original pages, check or correct the text, and explicitly confirm. The existing transcription-file import remains available. The model adds about 23 MB of uncompressed assets; weights are verified at build time and bundled in the APK. Only Android 8 or newer can use this optional mode. Standard scans continue to work without it.
+
+For an Android development build, run `python3 packages/recipe_handwriting/prepare_models.py` first. No web services are used to read a card, including on a first scan.

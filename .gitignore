@@ -11,3 +11,5 @@ key.properties
 local.properties
 *.sqlite
 *.db
+
+packages/recipe_handwriting/android/src/main/assets/recipe_handwriting/models/

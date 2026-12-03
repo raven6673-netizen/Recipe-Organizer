@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'lib/**'
+      - 'packages/recipe_handwriting/**'
       - 'test/**'
       - 'pubspec.yaml'
       - '.github/workflows/virtual-builds.yml'
@@ -37,6 +38,9 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         if: matrix.platform == 'android'
+      - name: Prepare offline handwriting model assets
+        if: matrix.platform == 'android'
+        run: python3 packages/recipe_handwriting/prepare_models.py
       - name: Generate missing platform runner
         run: flutter create --platforms=${{ matrix.platform }} --org com.recipeorganizer --project-name recipe_organizer .
       - run: flutter pub get
@@ -57,6 +61,13 @@ jobs:
             sleep "$((attempt * 90))"
           done
           exit 1
+      - name: Verify packaged handwriting assets
+        if: matrix.platform == 'android'
+        run: |
+          unzip -Z1 build/app/outputs/flutter-apk/app-debug.apk > apk-files.txt
+          for entry in models/det/inference.onnx models/rec/inference.onnx models/rec/inference.yml; do
+            grep -Fx "assets/recipe_handwriting/$entry" apk-files.txt
+          done
       - if: matrix.platform == 'windows'
         run: flutter build windows --debug
       - uses: actions/upload-artifact@v4

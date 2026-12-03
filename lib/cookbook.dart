@@ -15,6 +15,7 @@ import 'recipe_pdf.dart';
 import 'recipe_pdf_reading_order.dart';
 import 'recipe_pdf_text_layer.dart';
 import 'recipe_scan_review.dart';
+import 'package:recipe_handwriting/recipe_handwriting.dart';
 import 'website_recipe_import.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -279,8 +280,8 @@ class _RecipeEditorState extends State<RecipeEditor> {
     }
   }
 
-  Future<Uint8List> _scanForRecognition(Uint8List bytes, int turns) async {
-    if (turns == 0) return bytes;
+  Future<Uint8List> _scanForRecognition(Uint8List bytes, int turns, {bool normalize = false}) async {
+    if (turns == 0 && !normalize) return bytes;
     final codec = await ui.instantiateImageCodec(bytes, targetWidth: 2200, allowUpscaling: false);
     try {
       final frame = await codec.getNextFrame();
@@ -425,10 +426,21 @@ class _RecipeEditorState extends State<RecipeEditor> {
         ScanLineEvidence(line.text.trim().length, line.angle, line.confidence),
   ]);
 
-  Future<void> recognizeScan() async {
+  Future<void> recognizeScan({bool handwriting = false}) async {
     if (recognizing || acquiringScans || importingWebsite || scanPages.isEmpty ||
         widget.recipe?.originalSource.isNotEmpty == true) {
       return;
+    }
+    if (handwriting) {
+      final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        title: const Text('Try offline handwriting recognition?'),
+        content: const Text('This experimental reader can miss or change fractions, amounts, and the order of instructions. Your photos stay on this device. You’ll compare the result with every original page before using it.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Read handwritten card')),
+        ],
+      ));
+      if (!mounted || confirmed != true) return;
     }
     setState(() => recognizing = true);
     Directory? temporary;
@@ -471,12 +483,26 @@ class _RecipeEditorState extends State<RecipeEditor> {
         }
         if (!mounted) return;
 
-        final text = RecipePdfReadingOrder.arrange(result.text, [
-          for (final block in result.blocks)
-            for (final line in block.lines)
-              for (final word in line.elements)
-                RecipeOcrWord(word.text, word.boundingBox),
-        ]);
+        final String text;
+        if (handwriting) {
+          final upright = await _scanForRecognition(original, displayTurns[index], normalize: true);
+          if (!mounted) return;
+          final lines = await RecipeHandwriting.readPage(upright);
+          if (!mounted) return;
+          quality = RecipeScanQuality.measure(
+            lines.map((line) => ScanLineEvidence(line.text.length, 0, line.confidence)),
+          );
+          text = RecipePdfReadingOrder.arrange(lines.map((line) => line.text).join('\n'), [
+            for (final line in lines) RecipeOcrWord(line.text, line.bounds),
+          ]);
+        } else {
+          text = RecipePdfReadingOrder.arrange(result.text, [
+            for (final block in result.blocks)
+              for (final line in block.lines)
+                for (final word in line.elements)
+                  RecipeOcrWord(word.text, word.boundingBox),
+          ]);
+        }
         length += text.length + 2;
         if (length > 100000) throw const FormatException('Text exceeds limit');
         drafts.add(text);
@@ -486,7 +512,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
       var acknowledged = false;
       final reviewed = await showDialog<({String? text, bool useFile})>(context: context, builder: (context) =>
         StatefulBuilder(builder: (context, updateDialog) => AlertDialog(
-          title: const Text('Review scanned text'),
+          title: Text(handwriting ? 'Review handwritten text' : 'Review scanned text'),
           content: SizedBox(
             width: 540,
             child: SingleChildScrollView(child: Column(
@@ -494,6 +520,8 @@ class _RecipeEditorState extends State<RecipeEditor> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Text('Match the text to each original before using it. Check amounts, temperatures, times, and the order of the steps. Add Ingredients and Instructions headings where needed.'),
+                if (handwriting)
+                  const Text('Handwriting mode can confidently misread a fraction. Correct missing or wrong values before checking the review box.'),
                 for (var index = 0; index < drafts.length; index++) ...[
                   const SizedBox(height: 16),
                   Text('Page ${index + 1}', style: Theme.of(context).textTheme.titleMedium),
@@ -563,7 +591,12 @@ class _RecipeEditorState extends State<RecipeEditor> {
         ));
       }
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Text recognition failed or the text is too long. Transcribe the scan manually.')));
+      if (mounted) {
+        final message = handwriting
+            ? 'Handwriting recognition could not run. Try standard scan text or import a transcription.'
+            : 'Text recognition failed or the text is too long. Transcribe the scan manually.';
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      }
     } finally {
       try {
         await recognizer.close();
@@ -724,6 +757,10 @@ class _RecipeEditorState extends State<RecipeEditor> {
       if (Platform.isAndroid && scanPages.isNotEmpty && widget.recipe?.originalSource.isNotEmpty != true)
         TextButton(onPressed: recognizing || acquiringScans ? null : recognizeScan,
             child: Text(recognizing ? 'Recognizing text…' : 'Recognize scan text')),
+      if (Platform.isAndroid && scanPages.isNotEmpty && widget.recipe?.originalSource.isNotEmpty != true)
+        TextButton(onPressed: recognizing || acquiringScans || importingWebsite ? null :
+            () => recognizeScan(handwriting: true),
+            child: const Text('Try handwritten text (offline)')),
       if (scanPages.isNotEmpty && widget.recipe?.originalSource.isNotEmpty != true)
         TextButton(onPressed: recognizing || acquiringScans || importingWebsite ? null : importTextFile,
             child: const Text('Import transcription for these scans')),

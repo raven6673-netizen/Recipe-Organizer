@@ -1,7 +1,7 @@
 name: recipe_organizer
 description: Offline-first household cookbook.
 publish_to: none
-version: 0.1.0-dev.9+11
+version: 0.1.0-dev.10+12
 environment:
   sdk: '>=3.5.0 <4.0.0'
 dependencies:
@@ -18,6 +18,8 @@ dependencies:
   file_selector: 1.0.3
   image_picker: 1.1.2
   google_mlkit_text_recognition: 0.15.0
+  recipe_handwriting:
+    path: packages/recipe_handwriting
 dev_dependencies:
   flutter_test:
     sdk: flutter
