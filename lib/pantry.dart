@@ -8,6 +8,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'pantry_catalog.dart';
 import 'pantry_database.dart';
 import 'pantry_label_scan.dart';
+import 'pantry_printed_label.dart';
 
 enum _Filter { all, attention, empty }
 
@@ -166,6 +167,7 @@ class _PantryState extends State<Pantry> {
             item.displayQuantity,
             if (item.brand.isNotEmpty) 'Brand: ${item.brand}',
             if (item.packageSize.isNotEmpty) 'Pack: ${item.packageSize}',
+            if (item.printedLabel.isNotEmpty) 'Package details saved',
             if (item.location.isNotEmpty) item.location,
             if (item.expiry != null) switch (item.expiryOn(now)) {
               PantryExpiry.past => 'Past date: ${item.expiry}',
@@ -199,6 +201,10 @@ class _PantryEditorState extends State<_PantryEditor> {
   );
   late final _location = TextEditingController(text: widget.item?.location);
   late final _packageSize = TextEditingController(text: widget.item?.packageSize);
+  late final _printed = {
+    for (final field in PantryLabelField.values)
+      field: TextEditingController(text: widget.item?.printedLabel[field]),
+  };
   late String? _expiry = widget.item?.expiry;
   var _saving = false, _lookingUp = false;
   String? _error, _catalogMessage, _lastLookupKey, _labelMessage;
@@ -213,6 +219,9 @@ class _PantryEditorState extends State<_PantryEditor> {
     _location.dispose();
     _barcode.dispose();
     _packageSize.dispose();
+    for (final controller in _printed.values) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
@@ -234,10 +243,40 @@ class _PantryEditorState extends State<_PantryEditor> {
 
   Future<void> _scanPrintedLabel() async {
     if (_saving || _lookingUp || _readingLabel) return;
+    final panel = await showDialog<PantryPackagePanel>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Which package panel?'),
+        children: [
+          for (final panel in PantryPackagePanel.values)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, panel),
+              child: Text(panel.title),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || panel == null) return;
     setState(() { _readingLabel = true; _labelMessage = null; });
     try {
       final text = await PantryLabelScanner.capture();
       if (!mounted || text == null) return;
+      if (text.trim().isEmpty || text.length > 24000) {
+        setState(() => _labelMessage = 'Could not read this panel. Try a closer photo or enter the details.');
+        return;
+      }
+      if (panel != PantryPackagePanel.front) {
+        final reviewed = await showDialog<Map<PantryLabelField, String>>(
+          context: context,
+          builder: (context) => PantryPanelReview(panel: panel, recognized: text),
+        );
+        if (!mounted || reviewed == null || reviewed.isEmpty) return;
+        for (final entry in reviewed.entries) {
+          _printed[entry.key]!.text = entry.value;
+        }
+        setState(() => _labelMessage = 'Reviewed panel text added to the draft. Save the item to keep it.');
+        return;
+      }
       final options = PantryLabelOptions.fromText(text);
       if (options.textLines.isEmpty && options.sizes.isEmpty) {
         setState(() => _labelMessage = 'No label text found. Try again in better light or type the details.');
@@ -250,6 +289,13 @@ class _PantryEditorState extends State<_PantryEditor> {
       if (fields.name?.isNotEmpty == true) _name.text = fields.name!;
       if (fields.brand?.isNotEmpty == true) _brand.text = fields.brand!;
       if (fields.size?.isNotEmpty == true) _packageSize.text = fields.size!;
+      if (fields.claims?.isNotEmpty == true) {
+        final controller = _printed[PantryLabelField.claims]!;
+        final existing = controller.text.trim();
+        final combined = <String>{...existing.split('\n').where((line) => line.isNotEmpty),
+          ...fields.claims!.split('\n')}.join('\n');
+        if (combined.length <= PantryPrintedLabel.maxLength) controller.text = combined;
+      }
       setState(() => _labelMessage = 'Label details added to the draft. Check them before saving.');
     } catch (_) {
       if (mounted) {
@@ -312,7 +358,8 @@ class _PantryEditorState extends State<_PantryEditor> {
       final db = await PantryStore.open();
       db.put(PantryItem(id: widget.item?.id, name: _name.text, quantity: _parseAmount()!,
           unit: _unit.text, location: _location.text, expiry: _expiry, barcode: _barcode.text,
-          packageSize: _packageSize.text, brand: _brand.text));
+          packageSize: _packageSize.text, brand: _brand.text,
+          printedLabel: _printed.map((field, controller) => MapEntry(field, controller.text))));
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
       if (mounted) setState(() { _saving = false; _error = 'Could not save. Try again.'; });
@@ -372,6 +419,21 @@ class _PantryEditorState extends State<_PantryEditor> {
             labelText: 'Package size (optional)', hintText: 'e.g. 12 oz (340 g)',
             helperText: 'Use the amount printed on the package.',
           )),
+        ExpansionTile(
+          title: const Text('Printed package details'),
+          subtitle: const Text('Nutrition, ingredients, claims and directions'),
+          children: [
+            for (final field in PantryLabelField.values)
+              TextFormField(
+                controller: _printed[field],
+                enabled: !_saving,
+                maxLength: PantryPrintedLabel.maxLength,
+                minLines: 2,
+                maxLines: 5,
+                decoration: InputDecoration(labelText: field.title, alignLabelWithHint: true),
+              ),
+          ],
+        ),
         Wrap(children: [
           TextButton(onPressed: _saving ? null : _date, child: Text(_expiry ?? 'Add expiry date')),
           if (_expiry != null)

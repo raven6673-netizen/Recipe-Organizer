@@ -4,8 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'pantry_printed_label.dart';
+
 class PantryLabelOptions {
   PantryLabelOptions.fromText(String text) {
+    claimText = PantryPrintedLabel.frontClaims(text);
     final unique = <String>{};
     final lines = text.split(RegExp(r'\r?\n')).take(100).map(
       (line) => line.replaceAll(RegExp(r'\s+'), ' ').trim(),
@@ -68,12 +71,13 @@ class PantryLabelOptions {
   final List<String> textLines = [];
   final List<String> sizes = [];
   String? printedSize;
+  late final String claimText;
 }
 
 class PantryLabelDetails {
-  const PantryLabelDetails({this.name, this.brand, this.size});
+  const PantryLabelDetails({this.name, this.brand, this.size, this.claims});
 
-  final String? name, brand, size;
+  final String? name, brand, size, claims;
 }
 
 class PantryLabelScanner {
@@ -115,6 +119,7 @@ class PantryLabelReview extends StatefulWidget {
 
 class _PantryLabelReviewState extends State<PantryLabelReview> {
   String? _name, _brand;
+  var _useClaims = false;
   late String? _size = widget.options.printedSize;
 
   Widget _picker(String label, String? value, Iterable<String> options,
@@ -138,7 +143,7 @@ class _PantryLabelReviewState extends State<PantryLabelReview> {
     );
   }
 
-  bool get _hasSelection => [_name, _brand, _size].any((value) => value?.isNotEmpty == true);
+  bool get _hasSelection => _useClaims || [_name, _brand, _size].any((value) => value?.isNotEmpty == true);
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -155,16 +160,94 @@ class _PantryLabelReviewState extends State<PantryLabelReview> {
         _picker('Printed product name', _name, widget.options.textLines, (value) {
           setState(() => _name = value);
         }),
+        if (widget.options.claimText.isNotEmpty)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Keep printed claim text'),
+            subtitle: Text(widget.options.claimText),
+            value: _useClaims,
+            onChanged: (value) => setState(() => _useClaims = value ?? false),
+          ),
       ]),
     ),
     actions: [
       TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
       FilledButton(
         onPressed: _hasSelection ? () => Navigator.pop(
-          context, PantryLabelDetails(name: _name, brand: _brand, size: _size),
+          context, PantryLabelDetails(name: _name, brand: _brand, size: _size,
+            claims: _useClaims ? widget.options.claimText : null),
         ) : null,
         child: const Text('Use selected details'),
       ),
+    ],
+  );
+}
+
+
+class PantryPanelReview extends StatefulWidget {
+  const PantryPanelReview({super.key, required this.panel, required this.recognized});
+  final PantryPackagePanel panel;
+  final String recognized;
+
+  @override
+  State<PantryPanelReview> createState() => _PantryPanelReviewState();
+}
+
+class _PantryPanelReviewState extends State<PantryPanelReview> {
+  final _form = GlobalKey<FormState>();
+  late final _fields = widget.panel == PantryPackagePanel.directions
+      ? [PantryLabelField.directions]
+      : [PantryLabelField.nutrition, PantryLabelField.ingredients, PantryLabelField.claims];
+  late final _controllers = _createControllers();
+
+  Map<PantryLabelField, TextEditingController> _createControllers() {
+    final draft = PantryPrintedLabel.suggest(widget.panel, widget.recognized);
+    return {for (final field in _fields) field: TextEditingController(text: draft[field])};
+  }
+
+  @override
+  void dispose() {
+    for (final controller in _controllers.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  void _apply() {
+    if (!_form.currentState!.validate()) return;
+    Navigator.pop(context, <PantryLabelField, String>{
+      for (final field in _fields)
+        if (_controllers[field]!.text.trim().isNotEmpty)
+          field: _controllers[field]!.text.trim(),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('Review ${widget.panel.title.toLowerCase()}'),
+    content: SingleChildScrollView(child: Form(
+      key: _form,
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('Check the text against the package. Blank fields leave your current entry unchanged.'),
+        if (widget.panel == PantryPackagePanel.nutrition)
+          const Text('OCR can misread numbers and warnings. Check the package itself for allergy decisions.'),
+        for (final field in _fields)
+          TextFormField(
+            controller: _controllers[field],
+            decoration: InputDecoration(labelText: field.title, alignLabelWithHint: true),
+            maxLength: PantryPrintedLabel.maxLength,
+            minLines: 2,
+            maxLines: 5,
+          ),
+        ExpansionTile(
+          title: const Text('All text read from the panel'),
+          children: [SelectableText(widget.recognized)],
+        ),
+      ]),
+    )),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(onPressed: _apply, child: const Text('Use reviewed label text')),
     ],
   );
 }

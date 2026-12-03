@@ -1,7 +1,7 @@
-name: Android recipe cook time preview
+name: Android pantry label preview
 on:
   push:
-    branches: [feature/recipe-cook-time]
+    branches: [feature/pantry-package-panels]
     paths:
       - '.github/workflows/android-online-lookup-preview.yml'
       - 'lib/**'
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   preview:
-    if: github.ref == 'refs/heads/feature/recipe-cook-time'
+    if: github.ref == 'refs/heads/feature/pantry-package-panels'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,13 +40,13 @@ jobs:
           source = gradle.read_text()
           old = 'applicationId = "com.recipeorganizer.recipe_organizer"'
           assert source.count(old) == 1
-          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.cooktimepreview"'))
+          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.panelpreview"'))
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           source = manifest.read_text()
           label = 'android:label="recipe_organizer"'
           assert source.count(label) == 1
-          source = source.replace(label, 'android:label="Recipe Organizer Cook Time Preview"')
+          source = source.replace(label, 'android:label="Recipe Organizer Label Preview"')
           if 'android.permission.INTERNET' not in source:
               assert source.count("<application") == 1
               source = source.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application')
@@ -61,12 +61,12 @@ jobs:
           tool="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)/aapt"
           apk=build/app/outputs/flutter-apk/app-debug.apk
           "$tool" dump badging "$apk" > badging.txt
-          grep -F "package: name='com.recipeorganizer.recipe_organizer.cooktimepreview'" badging.txt
-          grep -Fx "application-label:'Recipe Organizer Cook Time Preview'" badging.txt
+          grep -F "package: name='com.recipeorganizer.recipe_organizer.panelpreview'" badging.txt
+          grep -Fx "application-label:'Recipe Organizer Label Preview'" badging.txt
           grep -Fx "uses-permission: name='android.permission.INTERNET'" badging.txt
-          cp "$apk" RecipeOrganizer-CookTime-Preview.apk
+          cp "$apk" RecipeOrganizer-Label-Preview.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: android-recipe-cook-time-preview
-          path: RecipeOrganizer-CookTime-Preview.apk
+          name: android-pantry-label-preview
+          path: RecipeOrganizer-Label-Preview.apk
           if-no-files-found: error

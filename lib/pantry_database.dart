@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'pantry_printed_label.dart';
+
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -25,12 +27,14 @@ enum PantryExpiry { undated, fresh, soon, past }
 
 class PantryItem {
   const PantryItem({this.id, required this.name, required this.quantity,
-    this.unit = '', this.location = '', this.expiry, this.barcode, this.packageSize = '', this.brand = ''});
+    this.unit = '', this.location = '', this.expiry, this.barcode, this.packageSize = '', this.brand = '',
+    this.printedLabel = const {}});
 
   final int? id;
   final String name, unit, location, packageSize, brand;
   final double quantity;
   final String? expiry, barcode;
+  final Map<PantryLabelField, String> printedLabel;
 
   static String dateKey(DateTime d) {
     String two(int value) => value.toString().padLeft(2, '0');
@@ -78,7 +82,8 @@ class PantryDatabase {
         barcode TEXT,
         barcode_key TEXT,
         package_size TEXT NOT NULL DEFAULT '',
-        brand TEXT NOT NULL DEFAULT ''
+        brand TEXT NOT NULL DEFAULT '',
+        printed_label TEXT NOT NULL DEFAULT '{}'
       )
     ''');
     database.execute('BEGIN IMMEDIATE');
@@ -96,6 +101,9 @@ class PantryDatabase {
       }
       if (!columns.contains('brand')) {
         database.execute("ALTER TABLE pantry_items ADD COLUMN brand TEXT NOT NULL DEFAULT ''");
+      }
+      if (!columns.contains('printed_label')) {
+        database.execute("ALTER TABLE pantry_items ADD COLUMN printed_label TEXT NOT NULL DEFAULT '{}'");
       }
       database.execute('CREATE INDEX IF NOT EXISTS pantry_barcode_lookup ON pantry_items(barcode_key)');
       database.execute('COMMIT');
@@ -125,11 +133,11 @@ class PantryDatabase {
       throw const FormatException('Invalid product barcode.');
     }
     final values = [name, item.quantity, unit, location, expiry,
-      if (key != null) barcode else null, key, packageSize, brand];
+      if (key != null) barcode else null, key, packageSize, brand, PantryPrintedLabel.encode(item.printedLabel)];
     if (item.id == null) {
-      database.execute('INSERT INTO pantry_items (name,quantity,unit,location,expiry,barcode,barcode_key,package_size,brand) VALUES (?,?,?,?,?,?,?,?,?)', values);
+      database.execute('INSERT INTO pantry_items (name,quantity,unit,location,expiry,barcode,barcode_key,package_size,brand,printed_label) VALUES (?,?,?,?,?,?,?,?,?,?)', values);
     } else {
-      database.execute('UPDATE pantry_items SET name=?,quantity=?,unit=?,location=?,expiry=?,barcode=?,barcode_key=?,package_size=?,brand=? WHERE id=?', [...values, item.id]);
+      database.execute('UPDATE pantry_items SET name=?,quantity=?,unit=?,location=?,expiry=?,barcode=?,barcode_key=?,package_size=?,brand=?,printed_label=? WHERE id=?', [...values, item.id]);
     }
   }
 
@@ -141,7 +149,7 @@ class PantryDatabase {
   }
 
   List<PantryItem> _items([String? key]) => database.select(
-    'SELECT id,name,quantity,unit,location,expiry,barcode,package_size,brand FROM pantry_items'
+    'SELECT id,name,quantity,unit,location,expiry,barcode,package_size,brand,printed_label FROM pantry_items'
     '${key == null ? '' : ' WHERE barcode_key=?'} ORDER BY name COLLATE NOCASE,id',
     key == null ? [] : [key],
   ).map((row) => PantryItem(
@@ -154,6 +162,7 @@ class PantryDatabase {
     barcode: row['barcode'] as String?,
     packageSize: row['package_size'] as String,
     brand: row['brand'] as String,
+    printedLabel: PantryPrintedLabel.decode(row['printed_label'] as String),
   )).toList();
 
   void remove(int id) => database.execute('DELETE FROM pantry_items WHERE id=?', [id]);
