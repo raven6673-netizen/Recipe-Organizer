@@ -3,6 +3,23 @@ import 'package:recipe_organizer/pantry_database.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  test('package size migrates without changing barcode stock or unit', () {
+    final engine = sqlite3.openInMemory();
+    engine.execute('CREATE TABLE pantry_items (id INTEGER PRIMARY KEY, name TEXT, '
+        'quantity REAL, unit TEXT, location TEXT, expiry TEXT, barcode TEXT, barcode_key TEXT)');
+    engine.execute('INSERT INTO pantry_items VALUES (7, ?, ?, ?, ?, ?, ?, ?)',
+        ['Oats', 3, 'bags', 'Shelf', '2026-12-10', '036000291452', '00036000291452']);
+    final db = PantryDatabase(engine);
+    addTearDown(db.close);
+    final saved = db.findBarcode('036000291452').single;
+    expect([saved.id, saved.quantity, saved.unit, saved.packageSize], [7, 3, 'bags', '']);
+    db.put(PantryItem(id: saved.id, name: saved.name, quantity: saved.quantity,
+        unit: saved.unit, expiry: saved.expiry, location: saved.location,
+        barcode: saved.barcode, packageSize: ' 500 g '));
+    final updated = db.findBarcode('036000291452').single;
+    expect([updated.quantity, updated.unit, updated.packageSize], [3, 'bags', '500 g']);
+  });
+
   test('barcode migration keeps old stock and groups equivalent codes', () {
     final engine = sqlite3.openInMemory();
     engine.execute(

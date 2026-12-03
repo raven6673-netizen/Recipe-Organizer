@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import 'pantry_catalog.dart';
 import 'pantry_database.dart';
 
 enum _Filter { all, attention, empty }
@@ -162,6 +163,7 @@ class _PantryState extends State<Pantry> {
           title: Text(item.name),
           subtitle: Text([
             item.displayQuantity,
+            if (item.packageSize.isNotEmpty) 'Pack: ${item.packageSize}',
             if (item.location.isNotEmpty) item.location,
             if (item.expiry != null) switch (item.expiryOn(now)) {
               PantryExpiry.past => 'Past date: ${item.expiry}',
@@ -193,9 +195,10 @@ class _PantryEditorState extends State<_PantryEditor> {
     text: widget.item?.barcode ?? widget.barcode,
   );
   late final _location = TextEditingController(text: widget.item?.location);
+  late final _packageSize = TextEditingController(text: widget.item?.packageSize);
   late String? _expiry = widget.item?.expiry;
-  var _saving = false;
-  String? _error;
+  var _saving = false, _lookingUp = false;
+  String? _error, _catalogMessage, _lastLookupKey;
 
   @override
   void dispose() {
@@ -204,6 +207,7 @@ class _PantryEditorState extends State<_PantryEditor> {
     _unit.dispose();
     _location.dispose();
     _barcode.dispose();
+    _packageSize.dispose();
     super.dispose();
   }
 
@@ -223,13 +227,55 @@ class _PantryEditorState extends State<_PantryEditor> {
     if (mounted && date != null) setState(() => _expiry = PantryItem.dateKey(date));
   }
 
+  Future<void> _lookupProduct() async {
+    final code = _barcode.text.trim();
+    final key = pantryBarcodeKey(code);
+    if (_saving || _lookingUp || key == null || key == _lastLookupKey) return;
+    setState(() {
+      _lookingUp = true;
+      _catalogMessage = null;
+    });
+    try {
+      final product = await PantryCatalog.lookup(code);
+      if (!mounted) return;
+      var filled = false;
+      if (product != null) {
+        if (_name.text.trim().isEmpty && product.name.isNotEmpty) {
+          _name.text = product.name;
+          filled = true;
+        }
+        if (_packageSize.text.trim().isEmpty && product.packageSize.isNotEmpty) {
+          _packageSize.text = product.packageSize;
+          filled = true;
+        }
+      }
+      setState(() {
+        _lookingUp = false;
+        _lastLookupKey = key;
+        _catalogMessage = product == null
+            ? 'No match in Open Food Facts. You can still enter it manually.'
+            : filled
+                ? 'Suggestions from Open Food Facts. Check them against the package before saving.'
+                : 'Open Food Facts found a match. Your entered details were kept.';
+      });
+    } on PantryCatalogUnavailable {
+      if (mounted) {
+        setState(() {
+          _lookingUp = false;
+          _catalogMessage = 'Online lookup unavailable. Retry or enter the details manually.';
+        });
+      }
+    }
+  }
+
   Future<void> _save() async {
-    if (_saving || !_form.currentState!.validate()) return;
+    if (_saving || _lookingUp || !_form.currentState!.validate()) return;
     setState(() { _saving = true; _error = null; });
     try {
       final db = await PantryStore.open();
       db.put(PantryItem(id: widget.item?.id, name: _name.text, quantity: _parseAmount()!,
-          unit: _unit.text, location: _location.text, expiry: _expiry, barcode: _barcode.text));
+          unit: _unit.text, location: _location.text, expiry: _expiry, barcode: _barcode.text,
+          packageSize: _packageSize.text));
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
       if (mounted) setState(() { _saving = false; _error = 'Could not save. Try again.'; });
@@ -242,6 +288,18 @@ class _PantryEditorState extends State<_PantryEditor> {
     content: SingleChildScrollView(child: Form(
       key: _form,
       child: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (widget.item == null && widget.barcode != null) ...[
+          const Text('Optional: send only the barcode to Open Food Facts to look up product details.'),
+          OutlinedButton(
+            onPressed: _saving || _lookingUp ||
+                pantryBarcodeKey(_barcode.text) == null ||
+                pantryBarcodeKey(_barcode.text) == _lastLookupKey
+                ? null : _lookupProduct,
+            child: Text(_lookingUp ? 'Looking up…' : 'Look up online'),
+          ),
+          if (_catalogMessage != null)
+            Semantics(liveRegion: true, child: Text(_catalogMessage!)),
+        ],
         TextFormField(controller: _name, maxLength: 120, enabled: !_saving,
           decoration: const InputDecoration(labelText: 'Item name'),
           validator: (value) => value == null || value.trim().isEmpty ? 'Enter an item name' : null),
@@ -254,13 +312,18 @@ class _PantryEditorState extends State<_PantryEditor> {
           decoration: const InputDecoration(labelText: 'Storage location', hintText: 'e.g. fridge')),
         TextFormField(
           controller: _barcode,
-          enabled: !_saving,
+          enabled: !_saving && !_lookingUp,
+          readOnly: widget.barcode != null,
           keyboardType: TextInputType.number,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           maxLength: 14,
           decoration: const InputDecoration(labelText: 'Product barcode (optional)'),
           validator: _barcodeError,
         ),
+        TextFormField(controller: _packageSize, enabled: !_saving, maxLength: 80,
+          decoration: const InputDecoration(
+            labelText: 'Package size (optional)', hintText: 'e.g. 500 g per bag',
+          )),
         Wrap(children: [
           TextButton(onPressed: _saving ? null : _date, child: Text(_expiry ?? 'Add expiry date')),
           if (_expiry != null)
@@ -271,7 +334,7 @@ class _PantryEditorState extends State<_PantryEditor> {
     )),
     actions: [
       TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Cancel')),
-      FilledButton(onPressed: _saving ? null : _save, child: const Text('Save item')),
+      FilledButton(onPressed: _saving || _lookingUp ? null : _save, child: const Text('Save item')),
     ],
   );
 }

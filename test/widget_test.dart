@@ -1,3 +1,4 @@
+import 'package:recipe_organizer/pantry_catalog.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:recipe_organizer/recipe_database.dart';
 import 'package:recipe_organizer/cookbook.dart';
@@ -64,6 +65,42 @@ void main() {
     final field = find.widgetWithText(TextFormField, 'Product barcode (optional)');
     expect(tester.widget<TextFormField>(field).controller!.text, '96385074');
     expect(PantryStore.testDatabase!.load(), isEmpty);
+  });
+
+  testWidgets('Online lookup is opt-in and fills only draft name and package size', (tester) async {
+    final requests = <String>[];
+    PantryCatalog.testLookup = (barcode) async {
+      requests.add(barcode);
+      return const PantryProductSuggestion(name: 'Example Oats', packageSize: '500 g');
+    };
+    addTearDown(() => PantryCatalog.testLookup = null);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(580, 850);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const RecipeOrganizer());
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Pantry')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Find or add by barcode'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'Barcode digits'), '96385074');
+    await tester.tap(find.text('Look up'));
+    await tester.pumpAndSettle();
+    expect(requests, isEmpty);
+    final quantity = find.widgetWithText(TextFormField, 'Quantity');
+    await tester.enterText(quantity, '3');
+    await tester.ensureVisible(find.text('Look up online'));
+    await tester.tap(find.text('Look up online'));
+    await tester.pumpAndSettle();
+    expect(requests, ['96385074']);
+    expect(tester.widget<TextFormField>(find.widgetWithText(TextFormField, 'Item name')).controller!.text, 'Example Oats');
+    expect(tester.widget<TextFormField>(find.widgetWithText(TextFormField, 'Package size (optional)')).controller!.text, '500 g');
+    expect(tester.widget<TextFormField>(quantity).controller!.text, '3');
+    expect(PantryStore.testDatabase!.load(), isEmpty);
+    await tester.tap(find.text('Save item'));
+    await tester.pumpAndSettle();
+    final saved = PantryStore.testDatabase!.findBarcode('96385074').single;
+    expect([saved.name, saved.packageSize, saved.quantity], ['Example Oats', '500 g', 3]);
   });
 
   testWidgets('Wide layout uses desktop navigation', (tester) async {
