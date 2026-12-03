@@ -6,6 +6,7 @@ on:
       - '.github/workflows/android-online-lookup-preview.yml'
       - 'lib/**'
       - 'pubspec.yaml'
+      - 'test/pantry_wraparound_scan_test.dart'
   workflow_dispatch:
 permissions:
   contents: read
