@@ -38,8 +38,6 @@ jobs:
   android:
     needs: source
     runs-on: ubuntu-24.04
-    env:
-      ANDROID_AVD_HOME: ${{ runner.temp }}/recipe-avd
     timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v4
@@ -62,6 +60,7 @@ jobs:
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           image='system-images;android-35;default;x86_64'
           "$tools/sdkmanager" --install "$image"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/recipe-avd"
           mkdir -p "$ANDROID_AVD_HOME"
           printf 'no\n' | "$tools/avdmanager" create avd --name recipe_smoke --package "$image" --path "$ANDROID_AVD_HOME/recipe_smoke.avd" --force
           test -f "$ANDROID_AVD_HOME/recipe_smoke.ini"
@@ -74,6 +73,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/recipe-avd"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           "$ANDROID_HOME/emulator/emulator" -list-avds
