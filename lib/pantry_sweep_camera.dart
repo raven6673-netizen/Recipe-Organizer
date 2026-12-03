@@ -172,7 +172,9 @@ class _PantrySweepPageState extends State<PantrySweepPage> with WidgetsBindingOb
       });
       if (!mounted || _camera != camera) return;
       final lifecycle = WidgetsBinding.instance.lifecycleState;
-      if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
+      if (lifecycle == AppLifecycleState.paused ||
+          lifecycle == AppLifecycleState.hidden ||
+          lifecycle == AppLifecycleState.detached) {
         await _stop(interrupted: true);
         return;
       }
