@@ -22,9 +22,18 @@ class PantryLabelOptions {
       if (prefix != null) {
         final rest = line.substring(prefix.end).trim();
         final here = _amount.stringMatch(rest);
-        final value = here ?? (_nutrition.hasMatch(rest) || i + 1 >= lines.length
-            ? null : _wholeAmount(lines[i + 1]));
-        if (value != null) explicit.add(value);
+        var last = i;
+        var value = here;
+        if (value == null && !_nutrition.hasMatch(rest) && i + 1 < lines.length) {
+          value = _wholeAmount(lines[++last]);
+        }
+        if (value != null) {
+          if (_oneAmount.hasMatch(value) && last + 1 < lines.length &&
+              _parenthetical.hasMatch(lines[last + 1])) {
+            value = '$value ${lines[last + 1]}';
+          }
+          explicit.add(value);
+        }
       } else if (!_nutrition.hasMatch(line)) {
         final value = _wholeAmount(line);
         if (value != null) fallback.add(value);
@@ -42,6 +51,10 @@ class PantryLabelOptions {
     r'\b(?:servings?|nutrition|calories|per)\b', caseSensitive: false,
   );
   static const _single = r'[0-9]+(?:[.,][0-9]+)?\s*(?:fl\.?\s*oz\.?|oz\.?|lbs?\.?|kg|mg|g|ml|cl|l)\b\.?';
+  static final _oneAmount = RegExp('^$_single\$', caseSensitive: false);
+  static final _parenthetical = RegExp(
+    '^\\(\\s*$_single\\s*\\)\$', caseSensitive: false,
+  );
   static final _amount = RegExp(
     '$_single(?:\\s*\\(\\s*$_single\\s*\\)|\\s*/\\s*$_single)?',
     caseSensitive: false,

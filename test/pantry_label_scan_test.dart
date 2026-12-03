@@ -10,6 +10,8 @@ void main() {
     expect(options.textLines, containsAll(['EXAMPLE MILL', 'Pasta spirals']));
     expect(options.sizes, ['12 OZ (340 g)']);
     expect(options.printedSize, '12 OZ (340 g)');
+    expect(PantryLabelOptions.fromText('NET WT\n12 OZ\n(340 g)').printedSize,
+        '12 OZ (340 g)');
   });
 
   test('ambiguous sizes are offered without a default', () {
