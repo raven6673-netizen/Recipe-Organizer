@@ -38,7 +38,7 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: RecipeEditor(key: ValueKey('new'))));
     expect(find.text('Import transcription for these scans'), findsNothing);
     const recipe = Recipe(id: 'fixture', title: 'Test card', ingredients: [], steps: [],
-        sourceImageBase64: 'unused-while-preview-is-collapsed');
+        sourceImageBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC');
     await tester.pumpWidget(const MaterialApp(home: RecipeEditor(key: ValueKey('scan'), recipe: recipe)));
     final action = find.widgetWithText(TextButton, 'Import transcription for these scans');
     expect(action, findsOneWidget);
