@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'cookbook.dart';
+import 'dietary_preferences.dart';
 import 'pantry.dart';
 
 void main() => runApp(const RecipeOrganizer());
@@ -12,9 +13,23 @@ class RecipeOrganizer extends StatefulWidget {
 
 class _RecipeOrganizerState extends State<RecipeOrganizer> {
   ThemeMode mode = ThemeMode.system;
+  final dietary = DietaryPreferences();
+
+  @override
+  void initState() {
+    super.initState();
+    dietary.load();
+  }
+
+  @override
+  void dispose() {
+    dietary.dispose();
+    super.dispose();
+  }
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'Recipe Organizer',
+    builder: (_, child) => DietaryScope(preferences: dietary, child: child!),
     themeMode: mode,
     theme: ThemeData(useMaterial3: true, colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF42654B), surface: const Color(0xFFFAF7F0))),
     darkTheme: ThemeData(useMaterial3: true, colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFB5C9A8), brightness: Brightness.dark)),
@@ -47,10 +62,19 @@ class _KitchenHomeState extends State<KitchenHome> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(selected == 0 ? "What's cooking?" : labels[selected], style: theme.textTheme.headlineMedium),
           const SizedBox(height: 8),
-          Text(selected == 0 ? 'Good food, good company.' : selected == 1 ? 'Your personal cookbook' : selected == 2 ? 'Track what you have on hand offline.' : 'This module is not implemented yet.'),
+          Text(selected == 0 ? 'Good food, good company.' : selected == 1 ? 'Your personal cookbook' : selected == 2 ? 'Track what you have on hand offline.' : selected == 4 ? 'Set up preferences for your household.' : 'This module is not implemented yet.'),
           const SizedBox(height: 24),
           if (selected == 1) const Cookbook(),
           if (selected == 2) const Pantry(),
+          if (selected == 4) Card(
+            child: ListTile(
+              leading: const Icon(Icons.tune),
+              title: const Text('Allergens & sensitivities'),
+              subtitle: const Text('Choose the flags shown in Pantry and Recipes'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => DietaryScope.open(context),
+            ),
+          ),
           if (selected == 0) ...[
             Card(color: theme.colorScheme.primaryContainer, child: Padding(
               padding: const EdgeInsets.all(24),
@@ -90,6 +114,11 @@ class _KitchenHomeState extends State<KitchenHome> {
     ));
     return Scaffold(
       appBar: AppBar(title: const Text('Recipe Organizer'), actions: [
+        IconButton(
+          tooltip: 'Allergen preferences',
+          icon: const Icon(Icons.tune),
+          onPressed: () => DietaryScope.open(context),
+        ),
         PopupMenuButton<ThemeMode>(
           tooltip: 'Appearance',
           initialValue: widget.mode,

@@ -7,7 +7,9 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'pantry_catalog.dart';
 import 'pantry_database.dart';
-import 'pantry_dietary.dart';
+import 'dietary_preferences.dart';
+import 'dietary_symbols.dart';
+import 'dietary_watch.dart';
 import 'pantry_label_scan.dart';
 import 'pantry_nutrition_rows.dart';
 import 'pantry_printed_label.dart';
@@ -124,7 +126,7 @@ class _PantryState extends State<Pantry> {
 
   void _showPackageFacts(PantryItem item) {
     final label = item.printedLabel;
-    final diet = PantryDietary.fromLabel(label);
+
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -137,8 +139,11 @@ class _PantryState extends State<Pantry> {
             const SizedBox(height: 8),
             PantryNutritionFacts(text: label[PantryLabelField.nutrition] ?? '', showTitle: false),
             const SizedBox(height: 12),
-            Text('Gluten and dairy label checks', style: Theme.of(context).textTheme.titleMedium),
-            _DietaryChips(diet: diet),
+            Text('Allergens & sensitivities', style: Theme.of(context).textTheme.titleMedium),
+            if (DietaryScope.selection(context).isEmpty)
+              const Text('No household watch selections.')
+            else
+              DietaryBadges(checks: _packageChecks(context, label)),
             const Text('Based on saved label text only. Recheck the current package before relying on it.'),
             for (final field in [PantryLabelField.ingredients, PantryLabelField.claims])
               if (label[field]?.isNotEmpty == true) ...[
@@ -215,7 +220,7 @@ class _PantryState extends State<Pantry> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              _DietaryChips(diet: PantryDietary.fromLabel(item.printedLabel)),
+              DietaryBadges(checks: _packageChecks(context, item.printedLabel)),
               TextButton.icon(
                 onPressed: _removing ? null : () => _showPackageFacts(item),
                 icon: const Icon(Icons.fact_check_outlined),
@@ -228,31 +233,17 @@ class _PantryState extends State<Pantry> {
   }
 }
 
-class _DietaryChips extends StatelessWidget {
-  const _DietaryChips({required this.diet});
-  final PantryDietary diet;
-
-  @override
-  Widget build(BuildContext context) => Wrap(
-    spacing: 12,
-    runSpacing: 5,
-    children: [
-      for (final (flag, text) in [(diet.gluten, diet.glutenLabel), (diet.dairy, diet.dairyLabel)])
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(
-            switch (flag) {
-              PantryDietFlag.printedClaim => Icons.label_outline,
-              PantryDietFlag.noClaim => Icons.help_outline,
-              _ => Icons.warning_amber,
-            },
-            size: 17,
-          ),
-          const SizedBox(width: 5),
-          Flexible(child: Text(text)),
-        ]),
-    ],
-  );
-}
+Iterable<DietaryCheck> _packageChecks(
+  BuildContext context, Map<PantryLabelField, String> label,
+) => [
+  for (final watch in DietaryScope.selection(context))
+    DietaryCheck.fromLabel(
+      watch,
+      claims: label[PantryLabelField.claims] ?? '',
+      ingredients: label[PantryLabelField.ingredients] ?? '',
+      nutrition: label[PantryLabelField.nutrition] ?? '',
+    ),
+];
 
 class _PantryEditor extends StatefulWidget {
   const _PantryEditor({required this.item, this.barcode});

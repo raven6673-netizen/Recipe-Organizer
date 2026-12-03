@@ -1,3 +1,4 @@
+import 'dietary_watch.dart';
 import 'dart:convert';
 
 enum PantryLabelField {
@@ -44,7 +45,7 @@ class PantryPrintedLabel {
   static final _nutrition = RegExp(r'^nutrition facts\b', caseSensitive: false);
   static final _ingredients = RegExp(r'^ingredients?\b\s*:?\s*', caseSensitive: false);
   static final _claim = RegExp(
-    r'^(?:certified\s+(?:gluten|dairy)[- ]free\b|(?:gluten|dairy)[- ]free\b|no\s+\w+\s+ingredients\b|'
+    r'^(?:no\s+\w+\s+ingredients\b|'
     r'may\s+contain\b|contains\b|allergen(?:s| information)?\b|'
     r'(?:produced|made|manufactured|processed)\b.*\b(?:facility|line|equipment|dedicated)\b)',
     caseSensitive: false,
@@ -63,8 +64,24 @@ class PantryPrintedLabel {
   static List<String> _lines(String text) => text.split(RegExp(r'\r?\n'))
       .map((line) => line.trim()).where((line) => line.isNotEmpty).take(140).toList();
 
-  static String frontClaims(String text) =>
-      _lines(text).where(_claim.hasMatch).take(4).join('\n');
+  static bool _claimLine(String line) =>
+      _claim.hasMatch(line) || DietaryCheck.isStandaloneFreeClaim(line);
+
+  static String frontClaims(String text) {
+    final lines = _lines(text);
+    final selected = <String>[];
+    final wrapped = RegExp(r'^(?:may (?:also )?contain|contains?|allergens?)\s*:?$',
+        caseSensitive: false);
+    for (var i = 0; i < lines.length && selected.length < 16; i++) {
+      final line = lines[i];
+      if (!_claimLine(line)) continue;
+      selected.add(line);
+      if (wrapped.hasMatch(line) && i + 1 < lines.length && !_claimLine(lines[i + 1])) {
+        selected.add(lines[++i]);
+      }
+    }
+    return _bounded(selected);
+  }
 
   static Map<PantryLabelField, String> suggest(PantryPackagePanel panel, String text) {
     final lines = _lines(text);
@@ -90,14 +107,14 @@ class PantryPrintedLabel {
         final value = line.substring(ingredientHead.end).trim();
         if (value.isNotEmpty) ingredients.add(value);
         continue;
-      } else if (_claim.hasMatch(line)) {
+      } else if (_claimLine(line)) {
         active = PantryLabelField.claims;
       }
       if (active == PantryLabelField.nutrition) nutrition.add(line);
       if (active == PantryLabelField.ingredients) ingredients.add(line);
       if (active == PantryLabelField.claims) {
         // Unheaded address/marketing text is not automatically a claim.
-        if (_claim.hasMatch(line) || (claims.isNotEmpty && !claims.last.endsWith('.'))) {
+        if (_claimLine(line) || (claims.isNotEmpty && !claims.last.endsWith('.'))) {
           claims.add(line);
         } else {
           active = null;

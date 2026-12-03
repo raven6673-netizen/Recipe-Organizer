@@ -9,6 +9,9 @@ import 'package:file_selector/file_selector.dart';
 import 'package:image_picker/image_picker.dart' as camera;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
+import 'dietary_preferences.dart';
+import 'dietary_symbols.dart';
+import 'dietary_watch.dart';
 import 'recipe_database.dart';
 import 'recipe_cook_estimate.dart';
 import 'ingredient.dart';
@@ -208,6 +211,7 @@ class _CookbookState extends State<Cookbook> {
   Widget build(BuildContext context) {
     if (loading) return const Center(child: CircularProgressIndicator());
     if (failed) return Column(children: [const Text('Unable to read your cookbook. Existing data has not been replaced.'), TextButton(onPressed: load, child: const Text('Retry'))]);
+    final watches = DietaryScope.selection(context);
     final visible = recipes.where((r) => (!favoritesOnly || r.favorite) && (r.title.toLowerCase().contains(query.toLowerCase()) || r.ingredients.any((i) => i.toLowerCase().contains(query.toLowerCase()))));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       FilledButton.icon(onPressed: busy ? null : () => edit(), icon: const Icon(Icons.add), label: const Text('New recipe')),
@@ -216,14 +220,28 @@ class _CookbookState extends State<Cookbook> {
       TextField(decoration: const InputDecoration(labelText: 'Search recipes', prefixIcon: Icon(Icons.search)), onChanged: (v) => setState(() => query = v)),
       FilterChip(label: const Text('Favorites'), selected: favoritesOnly, onSelected: (v) => setState(() => favoritesOnly = v)),
       if (visible.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('No recipes found. Add a family favorite to get started.')),
-      for (final r in visible) Card(child: ListTile(
+      for (final r in visible) Card(child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ListTile(
         title: Text(r.title), subtitle: Text('${r.ingredients.length} ingredients · ${r.steps.length} steps'),
         onTap: busy ? null : () => _openCard(r),
         trailing: Row(mainAxisSize: MainAxisSize.min, children: [IconButton(tooltip: 'Scale recipe', onPressed: busy ? null : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecipeScale(recipe: r))), icon: const Icon(Icons.calculate_outlined)), IconButton(tooltip: 'Delete recipe', onPressed: busy ? null : () => remove(r), icon: const Icon(Icons.delete_outline)), IconButton(tooltip: 'Toggle favorite', onPressed: busy ? null : () => persist([for (final item in recipes) item.id == r.id ? item.toggleFavorite() : item]), icon: Icon(r.favorite ? Icons.favorite : Icons.favorite_border))]),
+          ),
+          if (watches.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: DietaryBadges(checks: _recipeChecks(watches, r)
+                  .where((check) => check.status != DietaryStatus.unknown)),
+            ),
+        ],
       )),
     ]);
   }
 }
+
+Iterable<DietaryCheck> _recipeChecks(Set<DietaryWatch> watches, Recipe recipe) =>
+    watches.map((watch) => DietaryCheck.fromRecipe(watch, recipe.ingredients));
 
 /// A read-only card for cooking. Editing is a separate, explicit action.
 class RecipeCardPage extends StatefulWidget {
@@ -278,6 +296,7 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
   Widget build(BuildContext context) {
     final cover = _cover();
     final recipe = _recipe;
+    final watches = DietaryScope.selection(context);
     final cookEstimate = RecipeCookEstimate.fromSteps(recipe.steps);
     final details = [
       if (recipe.servings > 0) '${recipe.servings} servings',
@@ -287,6 +306,12 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
     ];
     return Scaffold(
       appBar: AppBar(title: const Text('Recipe card'), actions: [
+        if (DietaryScope.watch(context) != null)
+          IconButton(
+            tooltip: 'Allergen preferences',
+            icon: const Icon(Icons.tune),
+            onPressed: () => DietaryScope.open(context),
+          ),
         TextButton.icon(onPressed: _saving ? null : _edit,
             icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
       ]),
@@ -317,6 +342,12 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
                 Padding(padding: const EdgeInsets.symmetric(vertical: 4),
                     child: SelectableText('• $line')),
             ]),
+            if (watches.isNotEmpty)
+              _section(context, 'Allergens & sensitivities', [
+                DietaryBadges(checks: _recipeChecks(watches, recipe)),
+                const SizedBox(height: 8),
+                const Text('Checks the recipe ingredient text only. Review every package and shared equipment.'),
+              ]),
             _section(context, 'Instructions', [
               if (recipe.steps.isEmpty) const Text('No instructions added.'),
               for (final (index, line) in recipe.steps.indexed)

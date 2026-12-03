@@ -1,7 +1,7 @@
-name: Android pantry dietary preview
+name: Android household allergen preview
 on:
   push:
-    branches: [feature/pantry-dietary-flags]
+    branches: [feature/pantry-allergen-watch]
     paths:
       - '.github/workflows/android-online-lookup-preview.yml'
       - 'lib/**'
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   preview:
-    if: github.ref == 'refs/heads/feature/pantry-dietary-flags'
+    if: github.ref == 'refs/heads/feature/pantry-allergen-watch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,13 +40,13 @@ jobs:
           source = gradle.read_text()
           old = 'applicationId = "com.recipeorganizer.recipe_organizer"'
           assert source.count(old) == 1
-          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.dietarypreview"'))
+          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.allergenpreview"'))
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           source = manifest.read_text()
           label = 'android:label="recipe_organizer"'
           assert source.count(label) == 1
-          source = source.replace(label, 'android:label="Recipe Organizer Dietary Preview"')
+          source = source.replace(label, 'android:label="Recipe Organizer Allergen Preview"')
           if 'android.permission.INTERNET' not in source:
               assert source.count("<application") == 1
               source = source.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application')
@@ -74,12 +74,12 @@ jobs:
           tool="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)/aapt"
           apk=build/app/outputs/flutter-apk/app-debug.apk
           "$tool" dump badging "$apk" > badging.txt
-          grep -F "package: name='com.recipeorganizer.recipe_organizer.dietarypreview'" badging.txt
-          grep -Fx "application-label:'Recipe Organizer Dietary Preview'" badging.txt
+          grep -F "package: name='com.recipeorganizer.recipe_organizer.allergenpreview'" badging.txt
+          grep -Fx "application-label:'Recipe Organizer Allergen Preview'" badging.txt
           grep -Fx "uses-permission: name='android.permission.INTERNET'" badging.txt
-          cp "$apk" RecipeOrganizer-Dietary-Preview.apk
+          cp "$apk" RecipeOrganizer-Allergen-Preview.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: android-pantry-dietary-preview
-          path: RecipeOrganizer-Dietary-Preview.apk
+          name: android-allergen-preview
+          path: RecipeOrganizer-Allergen-Preview.apk
           if-no-files-found: error
