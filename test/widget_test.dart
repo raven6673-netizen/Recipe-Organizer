@@ -52,6 +52,20 @@ void main() {
     expect(PantryStore.testDatabase!.load().single.quantity, 2);
   });
 
+  testWidgets('An unknown barcode pre-fills a new item without saving it', (tester) async {
+    await tester.pumpWidget(const RecipeOrganizer());
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Pantry')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Find or add by barcode'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'Barcode digits'), '96385074');
+    await tester.tap(find.text('Look up'));
+    await tester.pumpAndSettle();
+    final field = find.widgetWithText(TextFormField, 'Product barcode (optional)');
+    expect(tester.widget<TextFormField>(field).controller!.text, '96385074');
+    expect(PantryStore.testDatabase!.load(), isEmpty);
+  });
+
   testWidgets('Wide layout uses desktop navigation', (tester) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = const Size(1280, 800);

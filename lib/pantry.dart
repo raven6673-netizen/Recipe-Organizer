@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -353,15 +355,44 @@ class _BarcodeCamera extends StatefulWidget {
   State<_BarcodeCamera> createState() => _BarcodeCameraState();
 }
 
-class _BarcodeCameraState extends State<_BarcodeCamera> {
+class _BarcodeCameraState extends State<_BarcodeCamera> with WidgetsBindingObserver {
   final _camera = MobileScannerController(
     formats: const [BarcodeFormat.ean8, BarcodeFormat.ean13, BarcodeFormat.upcA],
   );
   var _returned = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_returned || !_camera.value.hasCameraPermission) return;
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_setCameraRunning(true));
+    } else if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
+      unawaited(_setCameraRunning(false));
+    }
+  }
+
+  Future<void> _setCameraRunning(bool running) async {
+    try {
+      if (running) {
+        await _camera.start();
+      } else {
+        await _camera.stop();
+      }
+    } on MobileScannerException {
+      // The camera route still offers manual entry if preview cannot restart.
+    }
+  }
+
+  @override
   void dispose() {
-    _camera.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_camera.dispose());
     super.dispose();
   }
 
