@@ -1,0 +1,127 @@
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+enum PantryExpiry { undated, fresh, soon, past }
+
+class PantryItem {
+  const PantryItem({this.id, required this.name, required this.quantity,
+    this.unit = '', this.location = '', this.expiry});
+
+  final int? id;
+  final String name, unit, location;
+  final double quantity;
+  final String? expiry;
+
+  static String dateKey(DateTime d) {
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${d.year.toString().padLeft(4, '0')}-${two(d.month)}-${two(d.day)}';
+  }
+
+  static bool validDateKey(String value) {
+    final parsed = DateTime.tryParse(value);
+    return RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value) &&
+        parsed != null && dateKey(parsed) == value;
+  }
+
+  PantryExpiry expiryOn(DateTime now) {
+    final value = expiry;
+    if (value == null) return PantryExpiry.undated;
+    final due = DateTime.parse('${value}T00:00:00Z');
+    final today = DateTime.utc(now.year, now.month, now.day);
+    final days = due.difference(today).inDays;
+    if (days < 0) return PantryExpiry.past;
+    return days <= 7 ? PantryExpiry.soon : PantryExpiry.fresh;
+  }
+
+  String get displayQuantity {
+    final amount = quantity == quantity.truncateToDouble()
+        ? quantity.toStringAsFixed(0) : quantity.toString();
+    return unit.isEmpty ? amount : '$amount $unit';
+  }
+
+  bool matches(String query) {
+    final text = '$name $location $unit'.toLowerCase();
+    return query.trim().toLowerCase().split(RegExp(r'\s+')).every(text.contains);
+  }
+}
+
+class PantryDatabase {
+  PantryDatabase(this.database) {
+    database.execute('''
+      CREATE TABLE IF NOT EXISTS pantry_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+        quantity REAL NOT NULL CHECK(quantity >= 0),
+        unit TEXT NOT NULL,
+        location TEXT NOT NULL,
+        expiry TEXT
+      )
+    ''');
+  }
+
+  final Database database;
+
+  void put(PantryItem item) {
+    final name = item.name.trim();
+    final unit = item.unit.trim();
+    final location = item.location.trim();
+    final expiry = item.expiry;
+    if (name.isEmpty || name.length > 120 || unit.length > 40 ||
+        location.length > 80 || !item.quantity.isFinite || item.quantity < 0 ||
+        item.quantity > 1000000000 || (expiry != null && !PantryItem.validDateKey(expiry))) {
+      throw const FormatException('Invalid pantry item.');
+    }
+    final values = [name, item.quantity, unit, location, expiry];
+    if (item.id == null) {
+      database.execute('INSERT INTO pantry_items (name,quantity,unit,location,expiry) VALUES (?,?,?,?,?)', values);
+    } else {
+      database.execute('UPDATE pantry_items SET name=?,quantity=?,unit=?,location=?,expiry=? WHERE id=?', [...values, item.id]);
+    }
+  }
+
+  List<PantryItem> load() => database.select(
+    'SELECT id,name,quantity,unit,location,expiry FROM pantry_items ORDER BY name COLLATE NOCASE,id',
+  ).map((row) => PantryItem(
+    id: row['id'] as int,
+    name: row['name'] as String,
+    quantity: (row['quantity'] as num).toDouble(),
+    unit: row['unit'] as String,
+    location: row['location'] as String,
+    expiry: row['expiry'] as String?,
+  )).toList();
+
+  void remove(int id) => database.execute('DELETE FROM pantry_items WHERE id=?', [id]);
+
+  void close() => database.dispose();
+}
+
+class PantryStore {
+  static PantryDatabase? testDatabase;
+  static Future<PantryDatabase>? _opening;
+
+  static Future<PantryDatabase> open() async {
+    final override = testDatabase;
+    if (override != null) return override;
+    final pending = _opening ??= _openFile();
+    try {
+      return await pending;
+    } catch (_) {
+      if (identical(_opening, pending)) _opening = null;
+      rethrow;
+    }
+  }
+
+  static Future<PantryDatabase> _openFile() async {
+    final directory = await getApplicationSupportDirectory();
+    await directory.create(recursive: true);
+    final database = sqlite3.open('${directory.path}${Platform.pathSeparator}pantry.sqlite');
+    try {
+      return PantryDatabase(database);
+    } catch (_) {
+      database.dispose();
+      rethrow;
+    }
+  }
+}

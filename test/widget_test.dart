@@ -1,6 +1,7 @@
 import 'package:sqlite3/sqlite3.dart';
 import 'package:recipe_organizer/recipe_database.dart';
 import 'package:recipe_organizer/cookbook.dart';
+import 'package:recipe_organizer/pantry_database.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -10,12 +11,24 @@ void main() {
   setUp(() { RecipeStore.testDatabase = RecipeDatabase(sqlite3.openInMemory()); });
   tearDown(() { RecipeStore.testDatabase?.close(); RecipeStore.testDatabase = null; });
   setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() { PantryStore.testDatabase = PantryDatabase(sqlite3.openInMemory()); });
+  tearDown(() { PantryStore.testDatabase?.close(); PantryStore.testDatabase = null; });
   testWidgets('Mobile home opens and pantry navigation works', (tester) async {
     await tester.pumpWidget(const RecipeOrganizer());
     expect(find.text("What's cooking?"), findsOneWidget);
     await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Pantry')));
     await tester.pumpAndSettle();
-    expect(find.text('This module is not implemented yet.'), findsOneWidget);
+    expect(find.text('Add pantry item'), findsOneWidget);
+    await tester.tap(find.text('Add pantry item'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'Item name'), 'Test oats');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Quantity'), '2.5');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Storage location'), 'Top shelf');
+    await tester.ensureVisible(find.text('Save item'));
+    await tester.tap(find.text('Save item'));
+    await tester.pumpAndSettle();
+    expect(find.text('Test oats'), findsOneWidget);
+    expect(find.text('2.5 • Top shelf'), findsOneWidget);
   });
 
   testWidgets('Wide layout uses desktop navigation', (tester) async {
