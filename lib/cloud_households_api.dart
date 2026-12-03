@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'household_sync_client.dart';
+
 class CloudHousehold {
   const CloudHousehold(this.id, this.name);
   final String id;
@@ -70,6 +72,7 @@ class StagingCloudHouseholds implements CloudHouseholdsApi {
   final CloudTransport? _transport;
   HttpClient? _client;
   String? _accessToken;
+  String? _accountId;
   int _sessionVersion = 0;
   bool _closed = false;
 
@@ -85,6 +88,7 @@ class StagingCloudHouseholds implements CloudHouseholdsApi {
   Future<void> signIn(String email, String password) async {
     final current = ++_sessionVersion;
     _accessToken = null;
+    _accountId = null;
     final result = await _request(
       'POST', '/auth/v1/token',
       query: const {'grant_type': 'password'},
@@ -99,6 +103,18 @@ class StagingCloudHouseholds implements CloudHouseholdsApi {
     }
     // Deliberately do not retain or persist refresh tokens or passwords.
     _accessToken = token;
+    final user = result is Map ? result['user'] : null;
+    final id = user is Map ? user['id'] : null;
+    _accountId = id is String && _idPattern.hasMatch(id) ? id : null;
+  }
+
+  HouseholdSyncRemote stagingSyncRemote(String householdId) {
+    final account = _accountId;
+    if (_accessToken == null || _closed || account == null) {
+      throw const CloudFailure(CloudFailureKind.expired);
+    }
+    final scope = SyncScope(config.origin.host.split('.').first, account, householdId);
+    return _StagingSyncRemote(this, scope, _sessionVersion);
   }
 
   @override
@@ -106,6 +122,7 @@ class StagingCloudHouseholds implements CloudHouseholdsApi {
     final token = _accessToken;
     _sessionVersion++;
     _accessToken = null;
+    _accountId = null;
     if (token != null && !_closed) {
       await _request(
         'POST', '/auth/v1/logout',
@@ -118,6 +135,7 @@ class StagingCloudHouseholds implements CloudHouseholdsApi {
   void close() {
     _sessionVersion++;
     _accessToken = null;
+    _accountId = null;
     _closed = true;
     _client?.close(force: true);
   }
@@ -226,7 +244,10 @@ class StagingCloudHouseholds implements CloudHouseholdsApi {
       throw const CloudFailure(CloudFailureKind.signIn);
     }
     if (status == 401) {
-      if (token == _accessToken) _accessToken = null;
+      if (token == _accessToken) {
+        _accessToken = null;
+        _accountId = null;
+      }
       throw const CloudFailure(CloudFailureKind.expired);
     }
     if (acceptingInvite && status == 400) {
@@ -251,8 +272,11 @@ class StagingCloudHouseholds implements CloudHouseholdsApi {
       return (status: response.statusCode, data: null);
     }
     final bytes = <int>[];
+    final limit = uri.path == '/rest/v1/recipe_household_changes'
+        ? 786432
+        : 262144;
     await for (final chunk in response) {
-      if (bytes.length + chunk.length > 262144) {
+      if (bytes.length + chunk.length > limit) {
         throw const FormatException('Response too large');
       }
       bytes.addAll(chunk);
@@ -261,6 +285,101 @@ class StagingCloudHouseholds implements CloudHouseholdsApi {
       status: response.statusCode,
       data: bytes.isEmpty ? null : jsonDecode(utf8.decode(bytes)),
     );
+  }
+}
+
+class _StagingSyncRemote implements HouseholdSyncRemote {
+  _StagingSyncRemote(this._api, this.scope, this._session);
+
+  final StagingCloudHouseholds _api;
+  @override
+  final SyncScope scope;
+  final int _session;
+
+  String _checkedToken() {
+    if (_api._sessionVersion != _session || _api._accountId != scope.accountId) {
+      throw const CloudFailure(CloudFailureKind.expired);
+    }
+    return _api._session;
+  }
+
+  @override
+  Future<List<SyncChange>> readChanges({required int after, required int limit}) async {
+    if (after < 0 || limit < 1 || limit > 10) {
+      throw ArgumentError('Invalid change page bounds.');
+    }
+    final result = await _api._request(
+      'GET', '/rest/v1/recipe_household_changes',
+      query: {
+        'select': 'household_id,change_cursor,record_kind,record_id,revision,operation,payload,changed_by,changed_at',
+        'household_id': 'eq.${scope.householdId}',
+        'change_cursor': 'gt.$after',
+        'order': 'change_cursor.asc',
+        'limit': '$limit',
+      },
+      token: _checkedToken(),
+    );
+    _checkedToken();
+    if (result is! List || result.length > limit) {
+      throw const FormatException('Invalid change page');
+    }
+    return [
+      for (final row in result) _read(row),
+    ];
+  }
+
+  SyncChange _read(Object? row) {
+    if (row is! Map || row['household_id'] != scope.householdId) {
+      throw const FormatException('Wrong change scope');
+    }
+    final key = SyncRecordKey(
+      SyncKind.parse(row['record_kind'] as String), row['record_id'] as String,
+    );
+    final value = SyncValue.parse(key.kind, row['payload']);
+    if (row['operation'] != (value.deleted ? 'delete' : 'put')) {
+      throw const FormatException('Bad change operation');
+    }
+    return SyncChange(
+      scopeKey: scope.key, key: key,
+      cursor: row['change_cursor'] as int, revision: row['revision'] as int,
+      value: value, actor: row['changed_by'] as String,
+      changedAt: DateTime.parse(row['changed_at'] as String),
+    );
+  }
+
+  @override
+  Future<SyncPushResult> push(PendingSyncEdit edit) async {
+    if (edit.scopeKey != scope.key || edit.conflict) {
+      throw ArgumentError('Wrong edit scope or unresolved conflict.');
+    }
+    final result = await _api._request(
+      'POST', '/rest/v1/rpc/recipe_apply_household_change',
+      token: _checkedToken(),
+      body: {
+        'target': scope.householdId, 'kind': edit.key.kind.wire,
+        'item': edit.key.id, 'op_id': edit.operationId,
+        'expected_revision': edit.baseRevision,
+        'action': edit.value.deleted ? 'delete' : 'put',
+        'new_payload': edit.value.payload,
+      },
+    );
+    _checkedToken();
+    if (result is! List || result.length != 1 || result.single is! Map) {
+      throw const FormatException('Invalid sync acknowledgement');
+    }
+    final row = result.single as Map;
+    final status = switch (row['status']) {
+      'applied' => SyncPushStatus.applied,
+      'replayed' => SyncPushStatus.replayed,
+      'conflict' => SyncPushStatus.conflict,
+      _ => throw const FormatException('Unrecognized sync status'),
+    };
+    final revision = row['revision'] as int;
+    final cursor = row['change_cursor'] as int;
+    if (revision < 1 || cursor < 1) {
+      throw const FormatException('Invalid acknowledgement version');
+    }
+    return (status: status, revision: revision, cursor: cursor);
   }
 }
 

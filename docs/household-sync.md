@@ -101,6 +101,24 @@ retrying the same operation does not duplicate it. **Reset demo** clears only
 synthetic data. None of these controls connects to a cloud service, changes
 local household data, or stores personalized records.
 
+## Staging record sync client (not connected to local profiles)
+
+The app now has a reusable client and SQLite cache for the text-only staging
+contract. It partitions cached records, queued edits and cursors by Supabase
+project, signed-in account and cloud household. Each page is validated, applied,
+and checkpointed in one transaction. Lost acknowledgements keep the original
+operation ID. Conflicts stay in the queue until the user reviews the current
+copy; preserving an edit creates a new operation against that revision.
+A session handle stops working after sign-out or a new sign-in.
+
+This client is not wired to an app screen, background job, or local household
+database. The only exercised connections are fake transports with synthetic
+data. The existing offline demo stays separate. Before exposing live cached
+records, add membership revalidation when opening shared data, an account
+sign-out/cache policy, and an explicit enrollment and upload screen. If
+membership is lost, block viewing or uploading and handle pending changes
+without silently discarding them.
+
 ## Cloud gates before syncing private data
 
 - Add opt-in account setup (email/password, Google, Microsoft); persist
