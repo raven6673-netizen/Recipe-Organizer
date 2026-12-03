@@ -55,8 +55,10 @@ class _PantryState extends State<Pantry> {
       db.remove(item.id!);
       await _load();
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not remove the pantry item.')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not remove the pantry item.')));
+      }
     } finally {
       if (mounted) setState(() => _removing = false);
     }
