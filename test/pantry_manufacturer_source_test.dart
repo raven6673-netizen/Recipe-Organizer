@@ -112,7 +112,7 @@ void main() {
     expect(db.load().single.manufacturerUrl, productUrl);
     expect(db.load().single.printedLabel[PantryLabelField.ingredients], 'Beans, water.');
     await tap('Nutrition Facts');
-    await tap('Open manufacturer product page (example.com)');
+    await tap('Open product page (example.com)');
     expect(opens.last.toString(), productUrl);
   });
 
