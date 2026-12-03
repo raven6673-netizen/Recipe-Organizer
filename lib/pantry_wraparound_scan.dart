@@ -3,10 +3,16 @@ import 'package:flutter/material.dart';
 import 'pantry_label_scan.dart';
 import 'pantry_printed_label.dart';
 import 'pantry_wraparound_draft.dart';
+import 'pantry_sweep_camera.dart';
 
 class PantryWraparoundScan extends StatefulWidget {
-  const PantryWraparoundScan({super.key, required this.existingWarnings});
+  const PantryWraparoundScan({
+    super.key,
+    required this.existingWarnings,
+    this.createSweepCamera = AndroidPantrySweepCamera.new,
+  });
   final String existingWarnings;
+  final PantrySweepCamera Function() createSweepCamera;
 
   @override
   State<PantryWraparoundScan> createState() => _PantryWraparoundScanState();
@@ -16,10 +22,24 @@ class _PantryWraparoundScanState extends State<PantryWraparoundScan> {
   static const _maxPhotos = 8;
   final _photos = <String>[];
   bool _taking = false;
+  int _sweepCount = 0;
   String? _message;
 
+  Future<void> _sweep() async {
+    if (_taking || _photos.isNotEmpty) return;
+    final sections = await Navigator.of(context).push<List<String>>(
+      MaterialPageRoute(builder: (_) => PantrySweepPage(createCamera: widget.createSweepCamera)),
+    );
+    if (!mounted || sections == null || sections.isEmpty) return;
+    setState(() {
+      _photos.addAll(sections);
+      _sweepCount = sections.length;
+    });
+    await _review();
+  }
+
   Future<void> _take() async {
-    if (_taking || _photos.length >= _maxPhotos) return;
+    if (_taking || _photos.length - _sweepCount >= _maxPhotos) return;
     setState(() {
       _taking = true;
       _message = null;
@@ -50,6 +70,7 @@ class _PantryWraparoundScanState extends State<PantryWraparoundScan> {
       builder: (_) => _WraparoundReview(
         draft: PantryWraparoundDraft.fromPhotos(_photos),
         existingWarnings: widget.existingWarnings,
+        isSweep: _sweepCount > 0,
       ),
     );
     if (mounted && reviewed != null) Navigator.pop(context, reviewed);
@@ -67,20 +88,27 @@ class _PantryWraparoundScanState extends State<PantryWraparoundScan> {
               'keeping several readable words from the last photo in view. '
               'Include the end of the list and any “Contains” or “May contain” statement.'),
           const SizedBox(height: 12),
-          Text('Photos read: ${_photos.length} of $_maxPhotos'),
+          if (_photos.isEmpty)
+            FilledButton.icon(
+              onPressed: _taking ? null : _sweep,
+              icon: const Icon(Icons.rotate_right_outlined),
+              label: const Text('Continuous scan'),
+            ),
+          if (_sweepCount > 0) Text('Continuous sections read: $_sweepCount'),
+          Text('Photos read: ${_photos.length - _sweepCount} of $_maxPhotos'),
           const SizedBox(height: 6),
           if (_message != null)
             Semantics(liveRegion: true, child: Text(_message!)),
           for (final (i, text) in _photos.indexed)
             ExpansionTile(
-              title: Text('Text from photo ${i + 1}'),
+              title: Text(i < _sweepCount ? 'Text from scan section ${i + 1}' : 'Text from photo ${i + 1 - _sweepCount}'),
               children: [
                 Padding(padding: const EdgeInsets.all(12), child: SelectableText(text)),
               ],
             ),
           const SizedBox(height: 8),
           FilledButton.icon(
-            onPressed: _taking || _photos.length >= _maxPhotos ? null : _take,
+            onPressed: _taking || _photos.length - _sweepCount >= _maxPhotos ? null : _take,
             icon: const Icon(Icons.photo_camera_outlined),
             label: Text(_taking ? 'Reading photo…'
                 : _photos.isEmpty ? 'Take first photo' : 'Take next photo'),
@@ -88,10 +116,11 @@ class _PantryWraparoundScanState extends State<PantryWraparoundScan> {
           if (_photos.isNotEmpty) ...[
             TextButton(
               onPressed: _taking ? null : () => setState(() {
+                if (_photos.length == _sweepCount) _sweepCount--;
                 _photos.removeLast();
                 _message = null;
               }),
-              child: const Text('Remove last photo'),
+              child: Text(_photos.length == _sweepCount ? 'Remove last scan section' : 'Remove last photo'),
             ),
             OutlinedButton(
               onPressed: _taking ? null : _review,
@@ -105,8 +134,9 @@ class _PantryWraparoundScanState extends State<PantryWraparoundScan> {
 }
 
 class _WraparoundReview extends StatefulWidget {
-  const _WraparoundReview({required this.draft, required this.existingWarnings});
+  const _WraparoundReview({required this.draft, required this.existingWarnings, required this.isSweep});
   final PantryWraparoundDraft draft;
+  final bool isSweep;
   final String existingWarnings;
 
   @override
@@ -154,9 +184,9 @@ class _WraparoundReviewState extends State<_WraparoundReview> {
             if (!widget.draft.startsAtHeading)
               const Text('No Ingredients heading was read at the start. Check that the first ingredients are included.'),
             if (widget.draft.unmatchedPhotos.isNotEmpty)
-              Text('Could not match the overlap before photo(s) '
+              Text('Could not match the overlap before ${widget.isSweep ? 'section(s)' : 'photo(s)'} '
                   '${widget.draft.unmatchedPhotos.join(', ')}. '
-                  'Look for missing or repeated words, or go back and retake a photo.'),
+                  'Look for missing or repeated words, or go back and capture more text.'),
             TextFormField(
               controller: _ingredients,
               onChanged: (_) => setState(() => _checked = false),
@@ -186,7 +216,7 @@ class _WraparoundReviewState extends State<_WraparoundReview> {
       ),
     ),
     actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Back to photos')),
+      TextButton(onPressed: () => Navigator.pop(context), child: Text(widget.isSweep ? 'Back to scan' : 'Back to photos')),
       FilledButton(
         onPressed: _checked ? _apply : null,
         child: const Text('Use reviewed ingredients'),

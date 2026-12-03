@@ -1,12 +1,13 @@
-name: Android wraparound label preview
+name: Android continuous label preview
 on:
   push:
-    branches: [feature/pantry-wraparound-scan]
+    branches: [feature/pantry-continuous-scan]
     paths:
       - '.github/workflows/android-online-lookup-preview.yml'
       - 'lib/**'
       - 'pubspec.yaml'
       - 'test/pantry_wraparound_scan_test.dart'
+      - 'test/pantry_sweep_test.dart'
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   preview:
-    if: github.ref == 'refs/heads/feature/pantry-wraparound-scan'
+    if: github.ref == 'refs/heads/feature/pantry-continuous-scan'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,13 +42,13 @@ jobs:
           source = gradle.read_text()
           old = 'applicationId = "com.recipeorganizer.recipe_organizer"'
           assert source.count(old) == 1
-          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.wraparoundpreview"'))
+          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.sweeppreview"'))
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           source = manifest.read_text()
           label = 'android:label="recipe_organizer"'
           assert source.count(label) == 1
-          source = source.replace(label, 'android:label="Recipe Organizer Wraparound Preview"')
+          source = source.replace(label, 'android:label="Recipe Organizer Continuous Scan Preview"')
           if 'android.permission.INTERNET' not in source:
               assert source.count("<application") == 1
               source = source.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application')
@@ -75,12 +76,12 @@ jobs:
           tool="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)/aapt"
           apk=build/app/outputs/flutter-apk/app-debug.apk
           "$tool" dump badging "$apk" > badging.txt
-          grep -F "package: name='com.recipeorganizer.recipe_organizer.wraparoundpreview'" badging.txt
-          grep -Fx "application-label:'Recipe Organizer Wraparound Preview'" badging.txt
+          grep -F "package: name='com.recipeorganizer.recipe_organizer.sweeppreview'" badging.txt
+          grep -Fx "application-label:'Recipe Organizer Continuous Scan Preview'" badging.txt
           grep -Fx "uses-permission: name='android.permission.INTERNET'" badging.txt
-          cp "$apk" RecipeOrganizer-Wraparound-Preview.apk
+          cp "$apk" RecipeOrganizer-Continuous-Scan-Preview.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: android-wraparound-preview
-          path: RecipeOrganizer-Wraparound-Preview.apk
+          name: android-continuous-scan-preview
+          path: RecipeOrganizer-Continuous-Scan-Preview.apk
           if-no-files-found: error
