@@ -20,6 +20,11 @@ void main() {
       }
     }
 
+    word('Roasted', 20, 8);
+    word('Pepper', 49, 8);
+    word('&', 71, 8);
+    word('Bean', 78, 8);
+    word('Bowls', 95, 8);
     word('Ingredients', 20, 30);
     word('Steps', 220, 30);
     word('1', 20, 50);
@@ -34,6 +39,7 @@ void main() {
     word('Simmer.', 232, 70);
     final source = RecipePdfTextLayer.arrange(buffer.toString(), boxes, pageHeight);
     final draft = RecipeTextDraft.parse(source);
+    expect(draft.title, 'Roasted Pepper & Bean Bowls');
     expect(draft.ingredients, ['1 cup rice', '½ cup water']);
     expect(draft.steps, ['1 Rinse.', '2 Simmer.']);
   });
