@@ -7,6 +7,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'pantry_catalog.dart';
 import 'pantry_database.dart';
+import 'pantry_dietary.dart';
 import 'pantry_label_scan.dart';
 import 'pantry_nutrition_rows.dart';
 import 'pantry_printed_label.dart';
@@ -121,6 +122,37 @@ class _PantryState extends State<Pantry> {
     }
   }
 
+  void _showPackageFacts(PantryItem item) {
+    final label = item.printedLabel;
+    final diet = PantryDietary.fromLabel(label);
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Nutrition Facts'),
+        content: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(item.name, style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            PantryNutritionFacts(text: label[PantryLabelField.nutrition] ?? '', showTitle: false),
+            const SizedBox(height: 12),
+            Text('Gluten and dairy label checks', style: Theme.of(context).textTheme.titleMedium),
+            _DietaryChips(diet: diet),
+            const Text('Based on saved label text only. Recheck the current package before relying on it.'),
+            for (final field in [PantryLabelField.ingredients, PantryLabelField.claims])
+              if (label[field]?.isNotEmpty == true) ...[
+                const SizedBox(height: 8),
+                Text(field.title, style: Theme.of(context).textTheme.titleSmall),
+                SelectableText(label[field]!),
+              ],
+          ],
+        )),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
@@ -161,7 +193,8 @@ class _PantryState extends State<Pantry> {
           _items.isEmpty ? 'Your pantry is empty. Add what you have on hand.' : 'No pantry items match.',
         )),
       for (final item in visible)
-        Card(child: ListTile(
+        Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ListTile(
           onTap: _removing ? null : () => _edit(item: item),
           title: Text(item.name),
           subtitle: Text([
@@ -178,9 +211,47 @@ class _PantryState extends State<Pantry> {
           ].join(' • ')),
           trailing: IconButton(tooltip: 'Remove ${item.name}', icon: const Icon(Icons.delete_outline),
               onPressed: _removing ? null : () => _remove(item)),
-        )),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _DietaryChips(diet: PantryDietary.fromLabel(item.printedLabel)),
+              TextButton.icon(
+                onPressed: _removing ? null : () => _showPackageFacts(item),
+                icon: const Icon(Icons.fact_check_outlined),
+                label: const Text('Nutrition Facts'),
+              ),
+            ]),
+          ),
+        ])),
     ]);
   }
+}
+
+class _DietaryChips extends StatelessWidget {
+  const _DietaryChips({required this.diet});
+  final PantryDietary diet;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 12,
+    runSpacing: 5,
+    children: [
+      for (final (flag, text) in [(diet.gluten, diet.glutenLabel), (diet.dairy, diet.dairyLabel)])
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(
+            switch (flag) {
+              PantryDietFlag.printedClaim => Icons.label_outline,
+              PantryDietFlag.noClaim => Icons.help_outline,
+              _ => Icons.warning_amber,
+            },
+            size: 17,
+          ),
+          const SizedBox(width: 5),
+          Flexible(child: Text(text)),
+        ]),
+    ],
+  );
 }
 
 class _PantryEditor extends StatefulWidget {
@@ -440,7 +511,7 @@ class _PantryEditorState extends State<_PantryEditor> {
               if (field == PantryLabelField.nutrition)
                 ValueListenableBuilder<TextEditingValue>(
                   valueListenable: _printed[field]!,
-                  builder: (context, value, _) => PantryNutritionRows(text: value.text),
+                  builder: (context, value, _) => PantryNutritionFacts(text: value.text),
                 ),
             ],
           ],

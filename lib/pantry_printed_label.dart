@@ -44,7 +44,7 @@ class PantryPrintedLabel {
   static final _nutrition = RegExp(r'^nutrition facts\b', caseSensitive: false);
   static final _ingredients = RegExp(r'^ingredients?\b\s*:?\s*', caseSensitive: false);
   static final _claim = RegExp(
-    r'^(?:certified\s+gluten[- ]free\b|gluten[- ]free\b|no\s+\w+\s+ingredients\b|'
+    r'^(?:certified\s+(?:gluten|dairy)[- ]free\b|(?:gluten|dairy)[- ]free\b|no\s+\w+\s+ingredients\b|'
     r'may\s+contain\b|contains\b|allergen(?:s| information)?\b|'
     r'(?:produced|made|manufactured|processed)\b.*\b(?:facility|line|equipment|dedicated)\b)',
     caseSensitive: false,

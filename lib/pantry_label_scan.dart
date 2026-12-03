@@ -267,7 +267,7 @@ class _PantryPanelReviewState extends State<PantryPanelReview> {
           if (field == PantryLabelField.nutrition)
             ValueListenableBuilder<TextEditingValue>(
               valueListenable: _controllers[field]!,
-              builder: (context, value, _) => PantryNutritionRows(text: value.text),
+              builder: (context, value, _) => PantryNutritionFacts(text: value.text),
             ),
         ],
         ExpansionTile(
