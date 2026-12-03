@@ -31,12 +31,18 @@ class PantryManufacturerSource {
     if (text.isEmpty || text.length > maxLength || _unsafe.hasMatch(text)) return null;
     final uri = Uri.tryParse(text);
     if (uri == null || uri.scheme != 'https' || uri.authority.contains('@') ||
-        !_domain.hasMatch(uri.host.toLowerCase()) || uri.port != 443) return null;
+        !_domain.hasMatch(uri.host.toLowerCase()) || uri.port != 443) {
+      return null;
+    }
     final host = uri.host.toLowerCase();
     if (host.endsWith('.local') || host.endsWith('.localhost') ||
-        host.endsWith('.internal')) return null;
+        host.endsWith('.internal')) {
+      return null;
+    }
     if ((uri.path.isEmpty || uri.path == '/') &&
-        uri.query.isEmpty && uri.fragment.isEmpty) return null;
+        uri.query.isEmpty && uri.fragment.isEmpty) {
+      return null;
+    }
     return uri;
   }
 
