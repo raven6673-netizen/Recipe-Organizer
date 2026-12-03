@@ -34,6 +34,17 @@ void main() {
     expect(find.text('New recipe'), findsOneWidget);
   });
 
+  testWidgets('A scanned recipe offers direct transcript import without OCR', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: RecipeEditor(key: ValueKey('new'))));
+    expect(find.text('Import transcription for these scans'), findsNothing);
+    const recipe = Recipe(id: 'fixture', title: 'Test card', ingredients: [], steps: [],
+        sourceImageBase64: 'unused-while-preview-is-collapsed');
+    await tester.pumpWidget(const MaterialApp(home: RecipeEditor(key: ValueKey('scan'), recipe: recipe)));
+    final action = find.widgetWithText(TextButton, 'Import transcription for these scans');
+    expect(action, findsOneWidget);
+    expect(tester.widget<TextButton>(action).onPressed, isNotNull);
+  });
+
   testWidgets('Appearance menu switches to dark theme', (tester) async {
     await tester.pumpWidget(const RecipeOrganizer());
     await tester.tap(find.byTooltip('Appearance'));

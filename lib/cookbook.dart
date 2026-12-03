@@ -432,6 +432,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
     }
     setState(() => recognizing = true);
     Directory? temporary;
+    var useTranscriptionFile = false;
     final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       final folder = await Directory.systemTemp.createTemp('recipe_ocr_');
@@ -483,7 +484,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
       }
       if (!mounted) return;
       var acknowledged = false;
-      final reviewed = await showDialog<String>(context: context, builder: (context) =>
+      final reviewed = await showDialog<({String? text, bool useFile})>(context: context, builder: (context) =>
         StatefulBuilder(builder: (context, updateDialog) => AlertDialog(
           title: const Text('Review scanned text'),
           content: SizedBox(
@@ -531,28 +532,36 @@ class _RecipeEditorState extends State<RecipeEditor> {
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            TextButton(
+              onPressed: () => Navigator.pop(context, (text: null, useFile: true)),
+              child: const Text('Import transcription'),
+            ),
             FilledButton(
               onPressed: acknowledged && drafts.any((page) => page.trim().isNotEmpty)
-                  ? () => Navigator.pop(context, drafts.join('\n\n'))
+                  ? () => Navigator.pop(context, (text: drafts.join('\n\n'), useFile: false))
                   : null,
               child: const Text('Use reviewed text'),
             ),
           ],
         )));
       if (!mounted || reviewed == null) return;
-      final accepted = RecipeTextDraft.decodeSource(utf8.encode(reviewed));
-      if (source.text.isNotEmpty) {
-        final replace = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-          title: const Text('Replace unsaved source text?'),
-          actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Replace'))],
+      if (reviewed.useFile) {
+        useTranscriptionFile = true;
+      } else {
+        final accepted = RecipeTextDraft.decodeSource(utf8.encode(reviewed.text ?? ''));
+        if (source.text.isNotEmpty) {
+          final replace = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+            title: const Text('Replace unsaved source text?'),
+            actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Replace'))],
+          ));
+          if (!mounted || replace != true) return;
+        }
+        source.text = accepted;
+        setState(() => scanTurns.setAll(0, displayTurns));
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Reviewed text is in the editor. Add section headings before extracting the recipe if needed.'),
         ));
-        if (!mounted || replace != true) return;
       }
-      source.text = accepted;
-      setState(() => scanTurns.setAll(0, displayTurns));
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Reviewed text is in the editor. Add section headings before extracting the recipe if needed.'),
-      ));
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Text recognition failed or the text is too long. Transcribe the scan manually.')));
     } finally {
@@ -566,6 +575,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
         }
       }
     }
+    if (mounted && useTranscriptionFile) await importTextFile();
   }
   bool importingWebsite = false;
   Future<void> importWebsite() async {
@@ -714,6 +724,9 @@ class _RecipeEditorState extends State<RecipeEditor> {
       if (Platform.isAndroid && scanPages.isNotEmpty && widget.recipe?.originalSource.isNotEmpty != true)
         TextButton(onPressed: recognizing || acquiringScans ? null : recognizeScan,
             child: Text(recognizing ? 'Recognizing text…' : 'Recognize scan text')),
+      if (scanPages.isNotEmpty && widget.recipe?.originalSource.isNotEmpty != true)
+        TextButton(onPressed: recognizing || acquiringScans || importingWebsite ? null : importTextFile,
+            child: const Text('Import transcription for these scans')),
       if (scanPages.length < maxScanPages)
         TextButton(onPressed: recognizing || acquiringScans ? null : addScanPages,
             child: const Text('Attach scan photos')),
