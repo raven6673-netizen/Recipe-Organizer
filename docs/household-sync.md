@@ -36,6 +36,30 @@ invitation delivery on a dedicated staging project. Do not expose the
 to Supabase. Recipes, pantry items, photos and preferences are not sent or
 stored by this migration.
 
+## Shared-household app preview
+
+Open **Household → Shared households preview**. The default build is an
+in-memory demo, uses no cloud connection, and never attaches a local profile.
+Try Alex, create an invitation for Sample kitchen, copy the code, switch to
+Sam, and join by pasting the code. Leaving the demo clears the demo state.
+
+The email/password staging screen is only enabled in builds configured with
+both `RECIPE_STAGING_SUPABASE_URL` (a hosted Supabase project origin) and
+`RECIPE_STAGING_SUPABASE_PUBLISHABLE_KEY` via `--dart-define`. Both values
+must refer to the same dedicated staging project. Do not ship this configuration
+against production or embed service-role keys. The app keeps the access token
+in memory only. It discards the refresh token, and requires sign-in again
+after the session expires or the screen closes. Cloud requests use the account
+token and never have access to local profiles or SQLite records. No external
+invite messages are sent by the app.
+
+Before enabling a staging build: apply only the migration (not the SQL test
+shim), create two email/password test users, and verify sign-in, distinct
+household lists, invite redemption and sign-out in the staging service. Do
+not enter a real household account into a test build. Google and Microsoft
+sign-in, secure session persistence, account setup, and record sync are not
+part of this preview.
+
 ## Cloud gates before syncing private data
 
 - Add opt-in account setup (email/password, Google, Microsoft); persist

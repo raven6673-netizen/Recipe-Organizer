@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'cloud_households_page.dart';
 import 'cookbook.dart';
 import 'dietary_preferences.dart';
 import 'local_households.dart';
@@ -122,6 +123,19 @@ class _KitchenHomeState extends State<KitchenHome> {
               onTap: () => Navigator.of(context).push<void>(
                 MaterialPageRoute(
                   builder: (_) => LocalHouseholdsPage(households: households),
+                ),
+              ),
+            ),
+          ),
+          if (households.ready && selected == 4) Card(
+            child: ListTile(
+              leading: const Icon(Icons.cloud_outlined),
+              title: const Text('Shared households preview'),
+              subtitle: const Text('Try invitations without sharing your local data'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => const CloudHouseholdsPage(),
                 ),
               ),
             ),
