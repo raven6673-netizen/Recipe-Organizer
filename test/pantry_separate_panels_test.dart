@@ -20,6 +20,9 @@ void main() {
       PantryLabelField.ingredients: 'dill, chives,\nparsley, tarragon.',
     });
     expect(PantryPrintedLabel.suggest(
+      PantryPackagePanel.ingredientsOnly, 'XoREDIENTS: dill, chives',
+    )[PantryLabelField.ingredients], 'dill, chives');
+    expect(PantryPrintedLabel.suggest(
       PantryPackagePanel.ingredientsOnly, 'Random lines without a heading.',
     ), isEmpty);
   });
