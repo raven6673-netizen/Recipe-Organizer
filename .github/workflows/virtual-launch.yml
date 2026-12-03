@@ -38,6 +38,8 @@ jobs:
   android:
     needs: source
     runs-on: ubuntu-24.04
+    env:
+      ANDROID_AVD_HOME: ${{ runner.temp }}/recipe-avd
     timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v4
@@ -60,7 +62,10 @@ jobs:
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           image='system-images;android-35;default;x86_64'
           "$tools/sdkmanager" --install "$image"
-          printf 'no\n' | "$tools/avdmanager" create avd --name recipe_smoke --package "$image" --force
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$tools/avdmanager" create avd --name recipe_smoke --package "$image" --path "$ANDROID_AVD_HOME/recipe_smoke.avd" --force
+          test -f "$ANDROID_AVD_HOME/recipe_smoke.ini"
+          test -f "$ANDROID_AVD_HOME/recipe_smoke.avd/config.ini"
           "$ANDROID_HOME/emulator/emulator" -version
           "$ANDROID_HOME/emulator/emulator" -accel-check
 
@@ -71,9 +76,9 @@ jobs:
           set -euo pipefail
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          emulator -list-avds | grep -Fx recipe_smoke
+          "$ANDROID_HOME/emulator/emulator" -list-avds
           adb start-server
-          emulator -avd recipe_smoke -port 5554 -no-window -no-audio -no-boot-anim \
+          "$ANDROID_HOME/emulator/emulator" -avd recipe_smoke -port 5554 -no-window -no-audio -no-boot-anim \
             -gpu swiftshader -no-snapshot -accel on -cores 2 -memory 2048 \
             -camera-back none -camera-front none > emulator.log 2>&1 &
           emulator_pid=$!
