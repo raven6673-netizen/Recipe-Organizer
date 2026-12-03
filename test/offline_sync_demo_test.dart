@@ -85,7 +85,7 @@ void main() {
     await tap('Queue edit');
     expect(find.text('Queued: 5 cans'), findsOneWidget);
     expect(tester.widget<FilledButton>(
-      find.ancestor(of: find.text('Sync now'), matching: find.byType(FilledButton)).first,
+      find.ancestor(of: find.text('Sync now'), matching: find.byWidgetPredicate((widget) => widget is FilledButton)).first,
     ).onPressed, isNull);
 
     await tap('Simulate another device edit');
