@@ -1,0 +1,65 @@
+name: Publish Android physical-test prerelease
+on:
+  push:
+    branches: ['publish/android-dev-6']
+    paths: ['.github/workflows/publish-android-dev-6.yml']
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: publish-android-dev-6
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'raven6673-netizen/Recipe-Organizer'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify and publish the tested Android APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          tag=v0.1.0-dev.6
+          source_sha=da864a3c984461d8805bb96bb2a7c2d357c6ee99
+          src_run=46998952190
+          artifact_id=15669141233
+          archive_sha=30655142bf7e26447f51172f4b48057b2104739b2e855321e5c22eb7dd112fd3
+          asset=Recipe-Organizer-0.1.0-dev.6-android-debug.apk
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to replace it." >&2
+            exit 1
+          fi
+          gh api "repos/$repo/actions/artifacts/$artifact_id" > artifact.json
+          jq -e --arg sha "$source_sha" --arg digest "sha256:$archive_sha" --argjson run "$src_run" \
+             '.name == "android-development-apk" and (.expired | not) and
+              .digest == $digest and .workflow_run.id == $run and .workflow_run.head_sha == $sha' artifact.json
+          gh run download "$src_run" --repo "$repo" --name android-development-apk --dir tested
+          mv tested/app-debug.apk "$asset"
+          analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          test "$("$analyzer" manifest application-id "$asset")" = com.recipeorganizer.recipe_organizer
+          test "$("$analyzer" manifest version-name "$asset")" = 0.1.0-dev.6
+          test "$("$analyzer" manifest version-code "$asset")" = 8
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          "$signer" verify --print-certs "$asset" > signature.txt
+          grep -F 'CN=Android Debug' signature.txt
+          sha256sum "$asset" > SHA256SUMS.txt
+          cat > release-notes.md <<'NOTES'
+          Android debug APK for the first physical device test. This is not a production-signed or Play Store build.
+
+          Download the APK under **Assets**. Use a test device or profile; do not uninstall an existing copy that contains data you need.
+
+          - Flutter analysis, tests, and Android packaging passed in [build #64](https://github.com/raven6673-netizen/Recipe-Organizer/actions/runs/46998952190).
+          - This APK installed and launched in an Android 15 emulator in [virtual launch check #5](https://github.com/raven6673-netizen/Recipe-Organizer/actions/runs/47002977212).
+          - Camera capture and offline OCR still need [physical device testing](https://github.com/raven6673-netizen/Recipe-Organizer/blob/main/docs/FIRST-DEVICE-TEST.md).
+          - SHA-256 for the APK is included in SHA256SUMS.txt.
+          NOTES
+          gh release create "$tag" "$asset" SHA256SUMS.txt --repo "$repo" \
+            --target "$source_sha" --prerelease --latest=false \
+            --title "Recipe Organizer 0.1.0-dev.6 | Android test build" --notes-file release-notes.md
+          gh release view "$tag" --repo "$repo" --json url,isDraft,isPrerelease,assets
