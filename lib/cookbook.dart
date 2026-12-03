@@ -10,6 +10,7 @@ import 'package:image_picker/image_picker.dart' as camera;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
 import 'recipe_database.dart';
+import 'recipe_cook_estimate.dart';
 import 'ingredient.dart';
 import 'recipe_pdf.dart';
 import 'recipe_pdf_reading_order.dart';
@@ -277,6 +278,7 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
   Widget build(BuildContext context) {
     final cover = _cover();
     final recipe = _recipe;
+    final cookEstimate = RecipeCookEstimate.fromSteps(recipe.steps);
     final details = [
       if (recipe.servings > 0) '${recipe.servings} servings',
       if (recipe.prepMinutes > 0) 'Prep: ${recipe.prepMinutes} min',
@@ -299,6 +301,8 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
                 style: Theme.of(context).textTheme.headlineMedium)),
             if (details.isNotEmpty)
               Padding(padding: const EdgeInsets.only(top: 8), child: Text(details.join(' · '))),
+            if (cookEstimate != null)
+              Padding(padding: const EdgeInsets.only(top: 8), child: Text(cookEstimate.summary)),
             Wrap(spacing: 8, children: [
               TextButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
                   builder: (_) => RecipeScale(recipe: recipe))),
@@ -960,6 +964,16 @@ class _RecipeEditorState extends State<RecipeEditor> {
       numberField(servings, 'Servings (0 if unknown)'),
       numberField(prep, 'Preparation minutes'),
       numberField(cook, 'Cooking minutes'),
+      ListenableBuilder(
+        listenable: steps,
+        builder: (context, _) {
+          final estimate = RecipeCookEstimate.fromSteps(lines(steps.text));
+          if (estimate == null) return const SizedBox.shrink();
+          return Padding(padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text('${estimate.summary}. Untimed steps are not included.'),
+          );
+        },
+      ),
       TextFormField(controller: category, decoration: const InputDecoration(labelText: 'Category')),
       TextFormField(controller: notes, decoration: const InputDecoration(labelText: 'Personal notes'), maxLines: 4),
       TextFormField(controller: ingredients, decoration: const InputDecoration(labelText: 'Ingredients (one per line)'), minLines: 4, maxLines: 12),
