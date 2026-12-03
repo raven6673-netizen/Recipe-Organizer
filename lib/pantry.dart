@@ -11,6 +11,8 @@ import 'dietary_preferences.dart';
 import 'dietary_symbols.dart';
 import 'dietary_watch.dart';
 import 'pantry_label_scan.dart';
+import 'pantry_manufacturer_dialog.dart';
+import 'pantry_manufacturer_source.dart';
 import 'pantry_wraparound_scan.dart';
 import 'pantry_nutrition_rows.dart';
 import 'pantry_printed_label.dart';
@@ -45,9 +47,9 @@ class _PantryState extends State<Pantry> {
     }
   }
 
-  Future<void> _edit({PantryItem? item, String? barcode}) async {
+  Future<void> _edit({PantryItem? item, String? barcode, bool openManufacturer = false}) async {
     final changed = await showDialog<bool>(context: context,
-        builder: (context) => _PantryEditor(item: item, barcode: barcode));
+        builder: (context) => _PantryEditor(item: item, barcode: barcode, openManufacturer: openManufacturer));
     if (mounted && changed == true) await _load();
   }
 
@@ -125,10 +127,11 @@ class _PantryState extends State<Pantry> {
     }
   }
 
-  void _showPackageFacts(PantryItem item) {
+  Future<void> _showPackageFacts(PantryItem item) async {
     final label = item.printedLabel;
+    final page = PantryManufacturerSource.productPage(item.manufacturerUrl);
 
-    showDialog<void>(
+    final editLink = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Nutrition Facts'),
@@ -139,6 +142,20 @@ class _PantryState extends State<Pantry> {
             Text(item.name, style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             PantryNutritionFacts(text: label[PantryLabelField.nutrition] ?? '', showTitle: false),
+            const SizedBox(height: 12),
+            Text('Manufacturer source', style: Theme.of(context).textTheme.titleMedium),
+            if (page != null) ...[
+              TextButton.icon(
+                onPressed: () => PantryManufacturerLinks.openOrShow(context, page),
+                icon: const Icon(Icons.open_in_new),
+                label: Text('Open manufacturer product page (${page.host})'),
+              ),
+              const Text('Check the website against the exact package. Web details do not change the allergen flags below.'),
+            ],
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(page == null ? 'Find or add manufacturer page' : 'Edit manufacturer link'),
+            ),
             const SizedBox(height: 12),
             Text('Allergens & sensitivities', style: Theme.of(context).textTheme.titleMedium),
             if (DietaryScope.selection(context).isEmpty)
@@ -157,6 +174,7 @@ class _PantryState extends State<Pantry> {
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
       ),
     );
+    if (mounted && editLink == true) await _edit(item: item, openManufacturer: true);
   }
 
   @override
@@ -247,7 +265,8 @@ Iterable<DietaryCheck> _packageChecks(
 ];
 
 class _PantryEditor extends StatefulWidget {
-  const _PantryEditor({required this.item, this.barcode});
+  const _PantryEditor({required this.item, this.barcode, this.openManufacturer = false});
+  final bool openManufacturer;
   final String? barcode;
   final PantryItem? item;
   @override
@@ -273,6 +292,49 @@ class _PantryEditorState extends State<_PantryEditor> {
   var _saving = false, _lookingUp = false;
   String? _error, _catalogMessage, _lastLookupKey, _labelMessage;
   var _readingLabel = false;
+  late String _manufacturerUrl = widget.item?.manufacturerUrl ?? '';
+  late PantryProductIdentity _manufacturerIdentity = PantryManufacturerSource.identity(
+    name: widget.item?.name ?? '',
+    brand: widget.item?.brand ?? '',
+    packageSize: widget.item?.packageSize ?? '',
+    barcode: widget.item?.barcode ?? '',
+  );
+
+  PantryProductIdentity get _draftIdentity => PantryManufacturerSource.identity(
+    name: _name.text,
+    brand: _brand.text,
+    packageSize: _packageSize.text,
+    barcode: _barcode.text,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.openManufacturer) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _chooseManufacturer();
+      });
+    }
+  }
+
+  Future<void> _chooseManufacturer() async {
+    if (_saving || _lookingUp || _readingLabel) return;
+    final product = _draftIdentity;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => PantryManufacturerDialog(
+        product: product,
+        initialUrl: _manufacturerUrl,
+        initialMatchConfirmed: _manufacturerIdentity == product,
+      ),
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      _manufacturerUrl = result;
+      _manufacturerIdentity = product;
+      _error = null;
+    });
+  }
 
   @override
   void dispose() {
@@ -434,12 +496,17 @@ class _PantryEditorState extends State<_PantryEditor> {
 
   Future<void> _save() async {
     if (_saving || _lookingUp || _readingLabel || !_form.currentState!.validate()) return;
+    if (_manufacturerUrl.isNotEmpty && _manufacturerIdentity != _draftIdentity) {
+      setState(() => _error = 'Product details changed. Recheck or remove the manufacturer link before saving.');
+      return;
+    }
     setState(() { _saving = true; _error = null; });
     try {
       final db = await PantryStore.open();
       db.put(PantryItem(id: widget.item?.id, name: _name.text, quantity: _parseAmount()!,
           unit: _unit.text, location: _location.text, expiry: _expiry, barcode: _barcode.text,
           packageSize: _packageSize.text, brand: _brand.text,
+          manufacturerUrl: _manufacturerUrl,
           printedLabel: _printed.map((field, controller) => MapEntry(field, controller.text))));
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
@@ -500,6 +567,13 @@ class _PantryEditorState extends State<_PantryEditor> {
             labelText: 'Package size (optional)', hintText: 'e.g. 12 oz (340 g)',
             helperText: 'Use the amount printed on the package.',
           )),
+        OutlinedButton.icon(
+          onPressed: _saving || _lookingUp || _readingLabel ? null : _chooseManufacturer,
+          icon: const Icon(Icons.link),
+          label: Text(_manufacturerUrl.isEmpty ? 'Find or add manufacturer page' : 'Edit manufacturer link'),
+        ),
+        if (PantryManufacturerSource.productPage(_manufacturerUrl) case final page?)
+          Text('Manufacturer link: ${page.host}'),
         ExpansionTile(
           title: const Text('Printed package details'),
           subtitle: const Text('Nutrition, ingredients, claims and directions'),
