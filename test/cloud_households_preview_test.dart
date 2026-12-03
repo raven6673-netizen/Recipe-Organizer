@@ -27,7 +27,7 @@ void main() {
   test('staging client limits credentials to sign-in and scopes RPCs', () async {
     const memberId = '20000000-0000-4000-a000-000000000001';
     final invite = 'a' * 64;
-    final history = <(String, Uri, Map<String, String>, Map<String, Object>?)>[];
+    final history = <(String, Uri, Map<String, String>, Map<String, Object?>?)>[];
     var revoked = false;
     final api = StagingCloudHouseholds(
       CloudPreviewConfig.parse(_origin, _key)!,

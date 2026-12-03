@@ -165,7 +165,7 @@ void main() {
       'https://$project.supabase.co', 'sb_publishable_mock_only_0123456789012345',
     )!;
     Uri? fed;
-    Map<String, Object>? rpc;
+    Map<String, Object?>? rpc;
     var wrongScope = false;
     final api = StagingCloudHouseholds(config, transport: (method, uri, headers, body) async {
       if (uri.path == '/auth/v1/token') {

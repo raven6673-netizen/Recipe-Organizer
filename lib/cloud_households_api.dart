@@ -61,7 +61,7 @@ typedef CloudTransport = Future<CloudResponse> Function(
   String method,
   Uri uri,
   Map<String, String> headers,
-  Map<String, Object>? body,
+  Map<String, Object?>? body,
 );
 
 class StagingCloudHouseholds implements CloudHouseholdsApi {
@@ -207,7 +207,7 @@ class StagingCloudHouseholds implements CloudHouseholdsApi {
   }
 
   Future<Object?> _rpc(
-    String function, Map<String, Object> body, {bool acceptingInvite = false}
+    String function, Map<String, Object?> body, {bool acceptingInvite = false}
   ) => _request(
     'POST', '/rest/v1/rpc/$function',
     token: _session, body: body, acceptingInvite: acceptingInvite,
@@ -216,7 +216,7 @@ class StagingCloudHouseholds implements CloudHouseholdsApi {
   Future<Object?> _request(
     String method, String path, {
     Map<String, String>? query,
-    Map<String, Object>? body,
+    Map<String, Object?>? body,
     String? token,
     bool signingIn = false,
     bool acceptingInvite = false,
@@ -258,7 +258,7 @@ class StagingCloudHouseholds implements CloudHouseholdsApi {
   }
 
   Future<CloudResponse> _send(
-    String method, Uri uri, Map<String, String> headers, Map<String, Object>? body
+    String method, Uri uri, Map<String, String> headers, Map<String, Object?>? body
   ) async {
     final client = _client ??= HttpClient()
       ..connectionTimeout = const Duration(seconds: 8);
