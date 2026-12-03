@@ -11,6 +11,7 @@ import 'recipe_database.dart';
 import 'ingredient.dart';
 import 'recipe_pdf.dart';
 import 'recipe_pdf_reading_order.dart';
+import 'recipe_pdf_text_layer.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -268,42 +269,50 @@ class _RecipeEditorState extends State<RecipeEditor> {
     }
     setState(() => recognizing = true);
     Directory? temporary;
-    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+    TextRecognizer? recognizer;
     try {
-      temporary = await Directory.systemTemp.createTemp('recipe_pdf_ocr_');
-      final pages = <String>[];
-      var count = 0;
-      var length = 0;
-      await for (final page in Printing.raster(base64Decode(sourcePdfBase64), dpi: 150)) {
-        if (++count > 20) throw const FormatException('PDF exceeds page limit');
-        if (!mounted) return;
-        final file = await File('${temporary.path}/page.png').writeAsBytes(await page.toPng());
-        final result = await recognizer.processImage(InputImage.fromFilePath(file.path));
-        if (result.text.length > 100000) throw const FormatException('Text exceeds limit');
-        final text = RecipePdfReadingOrder.arrange(result.text, [
-          for (final block in result.blocks)
-            for (final line in block.lines)
-              for (final word in line.elements)
-                RecipeOcrWord(word.text, word.boundingBox),
-        ]);
-        length += text.length + 1;
-        if (length > 100000) throw const FormatException('Text exceeds limit');
-        pages.add(text);
+      final bytes = base64Decode(sourcePdfBase64);
+      var pages = await RecipePdfTextLayer.tryRead(bytes);
+      if (!mounted) return;
+      if (pages == null) {
+        final folder = await Directory.systemTemp.createTemp('recipe_pdf_ocr_');
+        temporary = folder;
+        final ocr = TextRecognizer(script: TextRecognitionScript.latin);
+        recognizer = ocr;
+        final scanned = <String>[];
+        var length = 0;
+        await for (final page in Printing.raster(bytes, dpi: 150)) {
+          if (scanned.length >= 20) throw const FormatException('PDF exceeds page limit');
+          if (!mounted) return;
+          final file = await File('${folder.path}/page.png').writeAsBytes(await page.toPng());
+          final result = await ocr.processImage(InputImage.fromFilePath(file.path));
+          if (result.text.length > 100000) throw const FormatException('Text exceeds limit');
+          final text = RecipePdfReadingOrder.arrange(result.text, [
+            for (final block in result.blocks)
+              for (final line in block.lines)
+                for (final word in line.elements)
+                  RecipeOcrWord(word.text, word.boundingBox),
+          ]);
+          length += text.length + 1;
+          if (length > 100000) throw const FormatException('Text exceeds limit');
+          scanned.add(text);
+        }
+        pages = scanned;
       }
       final recognized = RecipeTextDraft.decodeSource(utf8.encode(pages.join('\n')));
       if (!mounted) return;
       final accepted = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-        title: const Text('Review PDF recognition'),
+        title: const Text('Review imported PDF text'),
         content: SingleChildScrollView(child: SelectableText('Check quantities, temperatures and instructions. Applying replaces unsaved source text.\n\n$recognized')),
         actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Use text in editor'))],
       ));
       if (!mounted || accepted != true) return;
       source.text = recognized;
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to recognize PDF. Use a readable PDF of up to 20 pages, or transcribe manually.')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to import PDF text. Use a readable PDF of up to 20 pages, or transcribe manually.')));
     } finally {
       try {
-        await recognizer.close();
+        await recognizer?.close();
       } finally {
         try {
           if (temporary != null) await temporary.delete(recursive: true);
