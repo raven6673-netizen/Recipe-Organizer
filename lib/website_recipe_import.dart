@@ -21,10 +21,10 @@ class WebsiteRecipeImport {
 
   static Future<WebsiteRecipeDraft> fetch(String link) async {
     final uri = validateUrl(link);
-    final client = HttpClient()
-      ..findProxy = (_) => 'DIRECT'
-      ..connectionTimeout = _stepTimeout
-      ..connectionFactory = (target, proxyHost, proxyPort) async {
+    final client = HttpClient();
+    client.findProxy = (_) => 'DIRECT';
+    client.connectionTimeout = _stepTimeout;
+    client.connectionFactory = (target, proxyHost, proxyPort) async {
         if (proxyHost != null || proxyPort != null) {
           throw const FormatException('Recipe import requires a direct HTTPS connection.');
         }
