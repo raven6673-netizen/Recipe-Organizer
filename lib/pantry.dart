@@ -23,7 +23,8 @@ enum _Filter { all, attention, empty }
 enum _FactsAction { editLink, importWebsite }
 
 class Pantry extends StatefulWidget {
-  const Pantry({super.key});
+  const Pantry({super.key, this.householdId = 0});
+  final int householdId;
   @override
   State<Pantry> createState() => _PantryState();
 }
@@ -42,7 +43,7 @@ class _PantryState extends State<Pantry> {
 
   Future<void> _load() async {
     try {
-      final db = await PantryStore.open();
+      final db = await PantryStore.open(householdId: widget.householdId);
       final result = db.load();
       if (mounted) setState(() { _items = result; _loading = false; _failed = false; });
     } catch (_) {
@@ -52,7 +53,12 @@ class _PantryState extends State<Pantry> {
 
   Future<void> _edit({PantryItem? item, String? barcode, bool openManufacturer = false}) async {
     final changed = await showDialog<bool>(context: context,
-        builder: (context) => _PantryEditor(item: item, barcode: barcode, openManufacturer: openManufacturer));
+        builder: (context) => _PantryEditor(
+          item: item,
+          barcode: barcode,
+          openManufacturer: openManufacturer,
+          householdId: widget.householdId,
+        ));
     if (mounted && changed == true) await _load();
   }
 
@@ -63,7 +69,7 @@ class _PantryState extends State<Pantry> {
     if (!mounted || barcode == null) return;
     List<PantryItem> matches;
     try {
-      final db = await PantryStore.open();
+      final db = await PantryStore.open(householdId: widget.householdId);
       matches = db.findBarcode(barcode);
     } catch (_) {
       if (mounted) {
@@ -117,7 +123,7 @@ class _PantryState extends State<Pantry> {
     if (!mounted || confirmed != true) return;
     setState(() => _removing = true);
     try {
-      final db = await PantryStore.open();
+      final db = await PantryStore.open(householdId: widget.householdId);
       db.remove(item.id!);
       await _load();
     } catch (_) {
@@ -207,7 +213,7 @@ class _PantryState extends State<Pantry> {
       );
       if (!mounted || reviewed == null || item.id == null) return;
       try {
-        final db = await PantryStore.open();
+        final db = await PantryStore.open(householdId: widget.householdId);
         db.saveManufacturerLabel(item.id!, item.manufacturerUrl, reviewed);
         await _load();
         if (mounted) {
@@ -352,7 +358,13 @@ class _ManufacturerWarnings extends StatelessWidget {
 }
 
 class _PantryEditor extends StatefulWidget {
-  const _PantryEditor({required this.item, this.barcode, this.openManufacturer = false});
+  const _PantryEditor({
+    required this.item,
+    required this.householdId,
+    this.barcode,
+    this.openManufacturer = false,
+  });
+  final int householdId;
   final bool openManufacturer;
   final String? barcode;
   final PantryItem? item;
@@ -589,7 +601,7 @@ class _PantryEditorState extends State<_PantryEditor> {
     }
     setState(() { _saving = true; _error = null; });
     try {
-      final db = await PantryStore.open();
+      final db = await PantryStore.open(householdId: widget.householdId);
       db.put(PantryItem(id: widget.item?.id, name: _name.text, quantity: _parseAmount()!,
           unit: _unit.text, location: _location.text, expiry: _expiry, barcode: _barcode.text,
           packageSize: _packageSize.text, brand: _brand.text,

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'cookbook.dart';
 import 'dietary_preferences.dart';
+import 'local_households.dart';
+import 'local_households_page.dart';
 import 'pantry.dart';
 
 void main() => runApp(const RecipeOrganizer());
@@ -13,16 +15,35 @@ class RecipeOrganizer extends StatefulWidget {
 
 class _RecipeOrganizerState extends State<RecipeOrganizer> {
   ThemeMode mode = ThemeMode.system;
-  final dietary = DietaryPreferences();
+  final households = LocalHouseholds();
+  DietaryPreferences dietary = DietaryPreferences();
+  int dietaryHousehold = 0;
+  bool opened = false;
+
+  void _householdsChanged() {
+    final id = households.active.id;
+    if (households.ready && (!opened || dietaryHousehold != id)) {
+      opened = true;
+      dietaryHousehold = id;
+      final previous = dietary;
+      dietary = DietaryPreferences(householdId: id);
+      previous.dispose();
+      dietary.load();
+    }
+    setState(() {});
+  }
 
   @override
   void initState() {
     super.initState();
-    dietary.load();
+    households.addListener(_householdsChanged);
+    households.load();
   }
 
   @override
   void dispose() {
+    households.removeListener(_householdsChanged);
+    households.dispose();
     dietary.dispose();
     super.dispose();
   }
@@ -33,12 +54,22 @@ class _RecipeOrganizerState extends State<RecipeOrganizer> {
     themeMode: mode,
     theme: ThemeData(useMaterial3: true, colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF42654B), surface: const Color(0xFFFAF7F0))),
     darkTheme: ThemeData(useMaterial3: true, colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFB5C9A8), brightness: Brightness.dark)),
-    home: KitchenHome(mode: mode, onTheme: (value) => setState(() => mode = value)),
+    home: KitchenHome(
+      mode: mode,
+      households: households,
+      onTheme: (value) => setState(() => mode = value),
+    ),
   );
 }
 
 class KitchenHome extends StatefulWidget {
-  const KitchenHome({super.key, required this.mode, required this.onTheme});
+  const KitchenHome({
+    super.key,
+    required this.mode,
+    required this.onTheme,
+    required this.households,
+  });
+  final LocalHouseholds households;
   final ThemeMode mode;
   final ValueChanged<ThemeMode> onTheme;
   @override
@@ -55,6 +86,8 @@ class _KitchenHomeState extends State<KitchenHome> {
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final theme = Theme.of(context);
+    final households = widget.households;
+    final id = households.active.id;
     final body = SafeArea(child: SingleChildScrollView(
       padding: EdgeInsets.all(wide ? 32 : 20),
       child: Center(child: ConstrainedBox(
@@ -64,9 +97,36 @@ class _KitchenHomeState extends State<KitchenHome> {
           const SizedBox(height: 8),
           Text(selected == 0 ? 'Good food, good company.' : selected == 1 ? 'Your personal cookbook' : selected == 2 ? 'Track what you have on hand offline.' : selected == 4 ? 'Set up preferences for your household.' : 'This module is not implemented yet.'),
           const SizedBox(height: 24),
-          if (selected == 1) const Cookbook(),
-          if (selected == 2) const Pantry(),
-          if (selected == 4) Card(
+          if (!households.ready) ...[
+            if (households.failed) ...[
+              const Text('Could not open local households. No data was moved.'),
+              TextButton(onPressed: households.load, child: const Text('Retry')),
+            ] else
+              const Center(child: CircularProgressIndicator()),
+          ],
+          if (households.ready && (selected == 1 || selected == 2))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text('Household: ${households.active.name}'),
+            ),
+          if (households.ready && selected == 1)
+            Cookbook(key: ValueKey(id), householdId: id),
+          if (households.ready && selected == 2)
+            Pantry(key: ValueKey(id), householdId: id),
+          if (households.ready && selected == 4) Card(
+            child: ListTile(
+              leading: const Icon(Icons.group_outlined),
+              title: const Text('Local households'),
+              subtitle: Text('Active: ${households.active.name}'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => LocalHouseholdsPage(households: households),
+                ),
+              ),
+            ),
+          ),
+          if (households.ready && selected == 4) Card(
             child: ListTile(
               leading: const Icon(Icons.tune),
               title: const Text('Allergens & sensitivities'),
@@ -117,7 +177,7 @@ class _KitchenHomeState extends State<KitchenHome> {
         IconButton(
           tooltip: 'Allergen preferences',
           icon: const Icon(Icons.tune),
-          onPressed: () => DietaryScope.open(context),
+          onPressed: households.ready ? () => DietaryScope.open(context) : null,
         ),
         PopupMenuButton<ThemeMode>(
           tooltip: 'Appearance',

@@ -7,9 +7,9 @@ import 'package:printing/printing.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:image_picker/image_picker.dart' as camera;
-import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
 import 'dietary_preferences.dart';
+import 'local_households.dart';
 import 'dietary_symbols.dart';
 import 'dietary_watch.dart';
 import 'recipe_database.dart';
@@ -101,25 +101,36 @@ class RecipeTextDraft {
 }
 
 class RecipeStore {
+  const RecipeStore({this.householdId = 0});
+
   static const key = 'cookbook_v1';
   static RecipeDatabase? testDatabase;
-  static Future<RecipeDatabase>? _opening;
+  static final _opening = <int, Future<RecipeDatabase>>{};
+  final int householdId;
+
   Future<RecipeDatabase> database() async {
-    if (testDatabase != null) return testDatabase!;
+    final override = testDatabase;
+    if (householdId == 0 && override != null) return override;
+    if (HouseholdStorage.testDirectory != null) return _open();
+    final pending = _opening.putIfAbsent(householdId, _open);
     try {
-      return await (_opening ??= _open());
+      return await pending;
     } catch (_) {
-      _opening = null;
+      if (identical(_opening[householdId], pending)) {
+        _opening.remove(householdId);
+      }
       rethrow;
     }
   }
+
   Future<RecipeDatabase> _open() async {
-    final dir = await getApplicationSupportDirectory();
-    await dir.create(recursive: true);
+    final dir = await HouseholdStorage.directory(householdId);
     final db = RecipeDatabase(sqlite3.open('${dir.path}${Platform.pathSeparator}cookbook.sqlite'));
     try {
-      final prefs = await SharedPreferences.getInstance();
-      db.migrate(prefs.getString(key));
+      if (householdId == 0) {
+        final prefs = await SharedPreferences.getInstance();
+        db.migrate(prefs.getString(key));
+      }
       return db;
     } catch (_) {
       db.close();
@@ -132,13 +143,14 @@ class RecipeStore {
 }
 
 class Cookbook extends StatefulWidget {
-  const Cookbook({super.key});
+  const Cookbook({super.key, this.householdId = 0});
+  final int householdId;
   @override
   State<Cookbook> createState() => _CookbookState();
 }
 
 class _CookbookState extends State<Cookbook> {
-  final store = RecipeStore();
+  late final store = RecipeStore(householdId: widget.householdId);
   List<Recipe> recipes = [];
   String query = '';
   bool loading = true, busy = false, failed = false, favoritesOnly = false;

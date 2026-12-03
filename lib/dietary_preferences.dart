@@ -3,9 +3,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'dietary_symbols.dart';
 import 'dietary_watch.dart';
+import 'local_households.dart';
 
 class DietaryPreferences extends ChangeNotifier {
   static const storageKey = 'household.dietaryWatch.v1';
+  DietaryPreferences({int householdId = 0})
+    : _key = HouseholdStorage.preferenceKey(storageKey, householdId);
+  final String _key;
 
   Set<DietaryWatch> _selected = DietaryWatch.defaults;
   Set<DietaryWatch> get selected => _selected;
@@ -22,7 +26,7 @@ class DietaryPreferences extends ChangeNotifier {
   Future<void> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final values = prefs.getStringList(storageKey);
+      final values = prefs.getStringList(_key);
       if (values != null) {
         _selected = Set.unmodifiable(
           DietaryWatch.values.where((w) => values.contains(w.name)),
@@ -38,7 +42,7 @@ class DietaryPreferences extends ChangeNotifier {
   Future<void> save(Set<DietaryWatch> selection) async {
     if (!ready) throw StateError('Preferences were not loaded.');
     final prefs = await SharedPreferences.getInstance();
-    if (!await prefs.setStringList(storageKey, [
+    if (!await prefs.setStringList(_key, [
       for (final w in DietaryWatch.values)
         if (selection.contains(w)) w.name,
     ])) {

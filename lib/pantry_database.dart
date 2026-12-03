@@ -1,9 +1,9 @@
 import 'dart:io';
 
+import 'local_households.dart';
 import 'pantry_manufacturer_source.dart';
 import 'pantry_printed_label.dart';
 
-import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 /// Validates retail barcodes and normalizes equivalent UPC/EAN representations.
@@ -202,23 +202,28 @@ class PantryDatabase {
 
 class PantryStore {
   static PantryDatabase? testDatabase;
-  static Future<PantryDatabase>? _opening;
+  static final _opening = <int, Future<PantryDatabase>>{};
 
-  static Future<PantryDatabase> open() async {
+  static Future<PantryDatabase> open({int householdId = 0}) async {
     final override = testDatabase;
-    if (override != null) return override;
-    final pending = _opening ??= _openFile();
+    if (householdId == 0 && override != null) return override;
+    if (HouseholdStorage.testDirectory != null) return _openFile(householdId);
+    final pending = _opening.putIfAbsent(
+      householdId,
+      () => _openFile(householdId),
+    );
     try {
       return await pending;
     } catch (_) {
-      if (identical(_opening, pending)) _opening = null;
+      if (identical(_opening[householdId], pending)) {
+        _opening.remove(householdId);
+      }
       rethrow;
     }
   }
 
-  static Future<PantryDatabase> _openFile() async {
-    final directory = await getApplicationSupportDirectory();
-    await directory.create(recursive: true);
+  static Future<PantryDatabase> _openFile(int householdId) async {
+    final directory = await HouseholdStorage.directory(householdId);
     final database = sqlite3.open('${directory.path}${Platform.pathSeparator}pantry.sqlite');
     try {
       return PantryDatabase(database);
