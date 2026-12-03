@@ -10,6 +10,7 @@ import 'package:sqlite3/sqlite3.dart' show sqlite3;
 import 'recipe_database.dart';
 import 'ingredient.dart';
 import 'recipe_pdf.dart';
+import 'recipe_pdf_reading_order.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -54,7 +55,7 @@ class RecipeTextDraft {
       final lower = line.replaceFirst(RegExp(r'^#{1,6}\s+'), '').trim().toLowerCase();
       final heading = lower.endsWith(':') ? lower.substring(0, lower.length - 1) : lower;
       if (heading == 'ingredients') { section = 1; continue; }
-      if (['instructions','directions','method','preparation'].contains(heading)) { section = 2; continue; }
+      if (['instructions','steps','directions','method','preparation'].contains(heading)) { section = 2; continue; }
       if (['notes','tips','nutrition','servings','equipment'].contains(heading)) { section = 0; continue; }
       if (section == 1) ingredients.add(line);
       if (section == 2) steps.add(line);
@@ -275,9 +276,16 @@ class _RecipeEditorState extends State<RecipeEditor> {
         if (!mounted) return;
         final file = await File('${temporary.path}/page.png').writeAsBytes(await page.toPng());
         final result = await recognizer.processImage(InputImage.fromFilePath(file.path));
-        length += result.text.length + 1;
+        if (result.text.length > 100000) throw const FormatException('Text exceeds limit');
+        final text = RecipePdfReadingOrder.arrange(result.text, [
+          for (final block in result.blocks)
+            for (final line in block.lines)
+              for (final word in line.elements)
+                RecipeOcrWord(word.text, word.boundingBox),
+        ]);
+        length += text.length + 1;
         if (length > 100000) throw const FormatException('Text exceeds limit');
-        pages.add(result.text);
+        pages.add(text);
       }
       final recognized = RecipeTextDraft.decodeSource(utf8.encode(pages.join('\n')));
       if (!mounted) return;
