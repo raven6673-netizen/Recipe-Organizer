@@ -60,6 +60,31 @@ not enter a real household account into a test build. Google and Microsoft
 sign-in, secure session persistence, account setup, and record sync are not
 part of this preview.
 
+## Versioned record journal (server only)
+
+The second migration adds a small text-only staging contract, with no app
+upload. Recipes accept title, ingredients, and steps. Pantry items accept name,
+quantity, and unit. Attachments, saved label images and other fields are not
+part of this contract. This protects the format, not the contents of free text:
+use synthetic examples only until staging and user consent are in place.
+
+For each change, the client supplies a record UUID, an operation UUID, an
+expected revision, and either a full replacement payload or a delete.
+Start a new record with expected revision 0. A matching revision is applied
+atomically with a journal entry. A mismatched revision returns `conflict`;
+the app must show the newer version and ask which edits to keep. Repeating an
+already accepted, identical request returns `replayed` without adding a
+journal entry. Do not reuse operation IDs for different edits.
+
+Read changes by household and `change_cursor` ascending, after the last
+successfully saved cursor. Keep a separate cursor for each household and
+persist applied changes and the cursor atomically. Deletions are recorded as
+tombstones; a user can recover an older payload by intentionally putting it
+back against the current revision. Historical versions retain their payload
+and the actor ID, so retention and account-deletion behavior need a separate
+review before production. There is no live deployment, client queue, sync
+screen, conflict dialog or record upload in this slice.
+
 ## Cloud gates before syncing private data
 
 - Add opt-in account setup (email/password, Google, Microsoft); persist
@@ -68,8 +93,8 @@ part of this preview.
 - Wire the tested household and invite endpoints into the app. Test against
   actual staging sign-ins before connecting a real household. New tables for
   recipes, pantry items and photos will need their own isolation tests.
-- Introduce global record identifiers, versioned changes and deletions,
-  idempotent retries, and conflict recovery with actor attribution. Test with
-  synthetic data on two test accounts before connecting a real household.
+- Build the offline change queue and conflict/recovery screens. Verify
+  staging sign-in, record ordering and retries with two test accounts and
+  synthetic data. Review retention, member departure, and account deletion.
 - Require a deliberate choice of the local profile and destination before
   uploading existing records. Offline-only profiles must remain offline.

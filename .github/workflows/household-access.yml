@@ -35,8 +35,9 @@ jobs:
           set -euo pipefail
           files=(
             supabase/test_support/auth_shim.sql
-            supabase/migrations/*_household_access.sql
+            supabase/migrations/*.sql
             supabase/tests/household_access.sql
+            supabase/tests/household_sync.sql
           )
           for file in "${files[@]}"; do
             echo "Checking $file"
@@ -44,3 +45,4 @@ jobs:
               psql -U postgres -d postgres -X -v ON_ERROR_STOP=1 < "$file"
           done
           bash supabase/test_support/concurrent_invite.sh
+          bash supabase/test_support/concurrent_sync.sh
