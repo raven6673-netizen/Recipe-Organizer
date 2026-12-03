@@ -3,6 +3,44 @@ import 'package:recipe_organizer/pantry_database.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  test('barcode migration keeps old stock and groups equivalent codes', () {
+    final engine = sqlite3.openInMemory();
+    engine.execute(
+      'CREATE TABLE pantry_items (id INTEGER PRIMARY KEY AUTOINCREMENT, '
+      'name TEXT NOT NULL, quantity REAL NOT NULL, unit TEXT NOT NULL, '
+      'location TEXT NOT NULL, expiry TEXT)',
+    );
+    engine.execute(
+      "INSERT INTO pantry_items VALUES (42, 'Oats', 2.5, 'cups', 'Shelf', '2026-12-10')",
+    );
+    final db = PantryDatabase(engine);
+    addTearDown(db.close);
+    final old = db.load().single;
+    expect([old.id, old.name, old.quantity, old.unit, old.location, old.expiry, old.barcode],
+        [42, 'Oats', 2.5, 'cups', 'Shelf', '2026-12-10', null]);
+    db.put(const PantryItem(id: 42, name: 'Oats', quantity: 2.5, barcode: '036000291452'));
+    db.put(const PantryItem(name: 'Spare oats', quantity: 1, barcode: '0036000291452'));
+    expect(db.findBarcode('036000291452').map((item) => item.name), ['Oats', 'Spare oats']);
+    expect(db.findBarcode('0036000291452').first.barcode, '036000291452');
+    expect(db.findBarcode('036000291453'), isEmpty);
+    expect(() => db.put(const PantryItem(name: 'Bad', quantity: 1, barcode: '036000291453')),
+        throwsFormatException);
+    final reopened = PantryDatabase(engine);
+    expect(reopened.load(), hasLength(2));
+    db.put(const PantryItem(id: 42, name: 'Oats', quantity: 2.5));
+    expect(db.findBarcode('036000291452').single.name, 'Spare oats');
+  });
+
+  test('retail barcode validator keeps leading zeroes and checks valid lengths', () {
+    expect(pantryBarcodeKey(' 96385074 '), '00000096385074');
+    expect(pantryBarcodeKey('036000291452'), '00036000291452');
+    expect(pantryBarcodeKey('0036000291452'), '00036000291452');
+    expect(pantryBarcodeKey('00036000291452'), '00036000291452');
+    expect(pantryBarcodeKey('036000291453'), isNull);
+    expect(pantryBarcodeKey('0360-00291452'), isNull);
+    expect(pantryBarcodeKey('36000291452'), isNull);
+  });
+
   test('pantry storage saves, updates and removes items without clearing other stock', () {
     final db = PantryDatabase(sqlite3.openInMemory());
     addTearDown(db.close);

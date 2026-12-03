@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'pantry_database.dart';
 
@@ -32,10 +35,58 @@ class _PantryState extends State<Pantry> {
     }
   }
 
-  Future<void> _edit([PantryItem? item]) async {
+  Future<void> _edit({PantryItem? item, String? barcode}) async {
     final changed = await showDialog<bool>(context: context,
-        builder: (context) => _PantryEditor(item: item));
+        builder: (context) => _PantryEditor(item: item, barcode: barcode));
     if (mounted && changed == true) await _load();
+  }
+
+  Future<void> _findByBarcode() async {
+    final barcode = await showDialog<String>(
+      context: context, builder: (context) => const _BarcodeInput(),
+    );
+    if (!mounted || barcode == null) return;
+    List<PantryItem> matches;
+    try {
+      final db = await PantryStore.open();
+      matches = db.findBarcode(barcode);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not look up the barcode.')),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    if (matches.isEmpty) {
+      await _edit(barcode: barcode);
+    } else if (matches.length == 1) {
+      await _edit(item: matches.single);
+    } else {
+      final selected = await showDialog<PantryItem>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Choose a pantry item'),
+          children: [
+            for (final item in matches)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, item),
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(item.name),
+                  subtitle: Text([
+                    item.displayQuantity,
+                    if (item.location.isNotEmpty) item.location,
+                    if (item.expiry != null) item.expiry!,
+                  ].join(' • ')),
+                ),
+              ),
+          ],
+        ),
+      );
+      if (mounted && selected != null) await _edit(item: selected);
+    }
   }
 
   Future<void> _remove(PantryItem item) async {
@@ -85,6 +136,11 @@ class _PantryState extends State<Pantry> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       FilledButton.icon(onPressed: _removing ? null : () => _edit(),
           icon: const Icon(Icons.add), label: const Text('Add pantry item')),
+      OutlinedButton.icon(
+        onPressed: _removing ? null : _findByBarcode,
+        icon: const Icon(Icons.qr_code_scanner),
+        label: const Text('Find or add by barcode'),
+      ),
       const SizedBox(height: 12),
       TextField(onChanged: (value) => setState(() => _query = value),
           decoration: const InputDecoration(labelText: 'Search pantry', prefixIcon: Icon(Icons.search))),
@@ -100,7 +156,7 @@ class _PantryState extends State<Pantry> {
         )),
       for (final item in visible)
         Card(child: ListTile(
-          onTap: _removing ? null : () => _edit(item),
+          onTap: _removing ? null : () => _edit(item: item),
           title: Text(item.name),
           subtitle: Text([
             item.displayQuantity,
@@ -119,7 +175,8 @@ class _PantryState extends State<Pantry> {
 }
 
 class _PantryEditor extends StatefulWidget {
-  const _PantryEditor({required this.item});
+  const _PantryEditor({required this.item, this.barcode});
+  final String? barcode;
   final PantryItem? item;
   @override
   State<_PantryEditor> createState() => _PantryEditorState();
@@ -130,6 +187,9 @@ class _PantryEditorState extends State<_PantryEditor> {
   late final _name = TextEditingController(text: widget.item?.name);
   late final _quantity = TextEditingController(text: widget.item?.quantity.toString() ?? '1');
   late final _unit = TextEditingController(text: widget.item?.unit);
+  late final _barcode = TextEditingController(
+    text: widget.item?.barcode ?? widget.barcode,
+  );
   late final _location = TextEditingController(text: widget.item?.location);
   late String? _expiry = widget.item?.expiry;
   var _saving = false;
@@ -141,6 +201,7 @@ class _PantryEditorState extends State<_PantryEditor> {
     _quantity.dispose();
     _unit.dispose();
     _location.dispose();
+    _barcode.dispose();
     super.dispose();
   }
 
@@ -166,7 +227,7 @@ class _PantryEditorState extends State<_PantryEditor> {
     try {
       final db = await PantryStore.open();
       db.put(PantryItem(id: widget.item?.id, name: _name.text, quantity: _parseAmount()!,
-          unit: _unit.text, location: _location.text, expiry: _expiry));
+          unit: _unit.text, location: _location.text, expiry: _expiry, barcode: _barcode.text));
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
       if (mounted) setState(() { _saving = false; _error = 'Could not save. Try again.'; });
@@ -189,6 +250,15 @@ class _PantryEditorState extends State<_PantryEditor> {
           decoration: const InputDecoration(labelText: 'Unit', hintText: 'e.g. oz, jars')),
         TextFormField(controller: _location, enabled: !_saving, maxLength: 80,
           decoration: const InputDecoration(labelText: 'Storage location', hintText: 'e.g. fridge')),
+        TextFormField(
+          controller: _barcode,
+          enabled: !_saving,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          maxLength: 14,
+          decoration: const InputDecoration(labelText: 'Product barcode (optional)'),
+          validator: _barcodeError,
+        ),
         Wrap(children: [
           TextButton(onPressed: _saving ? null : _date, child: Text(_expiry ?? 'Add expiry date')),
           if (_expiry != null)
@@ -201,5 +271,138 @@ class _PantryEditorState extends State<_PantryEditor> {
       TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Cancel')),
       FilledButton(onPressed: _saving ? null : _save, child: const Text('Save item')),
     ],
+  );
+}
+
+
+String? _barcodeError(String? value) {
+  if (value == null || value.trim().isEmpty) return null;
+  return pantryBarcodeKey(value) == null ? 'Check all the digits on the barcode' : null;
+}
+
+class _BarcodeInput extends StatefulWidget {
+  const _BarcodeInput();
+
+  @override
+  State<_BarcodeInput> createState() => _BarcodeInputState();
+}
+
+class _BarcodeInputState extends State<_BarcodeInput> {
+  final _form = GlobalKey<FormState>();
+  final _code = TextEditingController();
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_form.currentState!.validate()) Navigator.pop(context, _code.text.trim());
+  }
+
+  Future<void> _scan() async {
+    final code = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (context) => const _BarcodeCamera()),
+    );
+    if (mounted && code != null) _code.text = code;
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Look up product barcode'),
+    content: SingleChildScrollView(
+      child: Form(
+        key: _form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Searches your pantry only. If there’s no match, you can name the item and save it.'),
+            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+              TextButton.icon(
+                onPressed: _scan,
+                icon: const Icon(Icons.camera_alt_outlined),
+                label: const Text('Scan with camera'),
+              ),
+            TextFormField(
+              controller: _code,
+              keyboardType: TextInputType.number,
+              textInputAction: TextInputAction.search,
+              onFieldSubmitted: (_) => _submit(),
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              maxLength: 14,
+              decoration: const InputDecoration(labelText: 'Barcode digits'),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Enter a barcode' : _barcodeError(value),
+            ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(onPressed: _submit, child: const Text('Look up')),
+    ],
+  );
+}
+
+class _BarcodeCamera extends StatefulWidget {
+  const _BarcodeCamera();
+
+  @override
+  State<_BarcodeCamera> createState() => _BarcodeCameraState();
+}
+
+class _BarcodeCameraState extends State<_BarcodeCamera> {
+  final _camera = MobileScannerController(
+    formats: const [BarcodeFormat.ean8, BarcodeFormat.ean13, BarcodeFormat.upcA],
+  );
+  var _returned = false;
+
+  @override
+  void dispose() {
+    _camera.dispose();
+    super.dispose();
+  }
+
+  void _detect(BarcodeCapture capture) {
+    if (_returned || !mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    for (final barcode in capture.barcodes) {
+      final code = barcode.rawValue;
+      if (code != null && pantryBarcodeKey(code) != null) {
+        _returned = true;
+        Navigator.pop(context, code);
+        return;
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Scan a product barcode')),
+    body: SafeArea(
+      child: Column(
+        children: [
+          Expanded(child: MobileScanner(
+            controller: _camera,
+            onDetect: _detect,
+            errorBuilder: (context, error) => const Center(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('Camera unavailable. Check camera permission or enter the digits instead.'),
+              ),
+            ),
+          )),
+          const Padding(
+            padding: EdgeInsets.all(12),
+            child: Text('Center a UPC-A, EAN-8 or EAN-13 barcode in the camera.'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Enter digits instead'),
+          ),
+        ],
+      ),
+    ),
   );
 }

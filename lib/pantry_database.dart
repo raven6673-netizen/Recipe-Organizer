@@ -3,16 +3,34 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+/// Validates retail barcodes and normalizes equivalent UPC/EAN representations.
+String? pantryBarcodeKey(String input) {
+  final value = input.trim();
+  if (!RegExp(r'^(?:[0-9]{8}|[0-9]{12,14})$').hasMatch(value)) {
+    return null;
+  }
+  var sum = 0;
+  var weight = 3;
+  for (var i = value.length - 2; i >= 0; i--) {
+    sum += (value.codeUnitAt(i) - 48) * weight;
+    weight = 4 - weight;
+  }
+  if ((10 - sum % 10) % 10 != value.codeUnitAt(value.length - 1) - 48) {
+    return null;
+  }
+  return value.padLeft(14, '0');
+}
+
 enum PantryExpiry { undated, fresh, soon, past }
 
 class PantryItem {
   const PantryItem({this.id, required this.name, required this.quantity,
-    this.unit = '', this.location = '', this.expiry});
+    this.unit = '', this.location = '', this.expiry, this.barcode});
 
   final int? id;
   final String name, unit, location;
   final double quantity;
-  final String? expiry;
+  final String? expiry, barcode;
 
   static String dateKey(DateTime d) {
     String two(int value) => value.toString().padLeft(2, '0');
@@ -42,7 +60,7 @@ class PantryItem {
   }
 
   bool matches(String query) {
-    final text = '$name $location $unit'.toLowerCase();
+    final text = '$name $location $unit ${barcode ?? ''}'.toLowerCase();
     return query.trim().toLowerCase().split(RegExp(r'\s+')).every(text.contains);
   }
 }
@@ -56,9 +74,27 @@ class PantryDatabase {
         quantity REAL NOT NULL CHECK(quantity >= 0),
         unit TEXT NOT NULL,
         location TEXT NOT NULL,
-        expiry TEXT
+        expiry TEXT,
+        barcode TEXT,
+        barcode_key TEXT
       )
     ''');
+    database.execute('BEGIN IMMEDIATE');
+    try {
+      final columns = database.select('PRAGMA table_info(pantry_items)')
+          .map((row) => row['name']).toSet();
+      if (!columns.contains('barcode')) {
+        database.execute('ALTER TABLE pantry_items ADD COLUMN barcode TEXT');
+      }
+      if (!columns.contains('barcode_key')) {
+        database.execute('ALTER TABLE pantry_items ADD COLUMN barcode_key TEXT');
+      }
+      database.execute('CREATE INDEX IF NOT EXISTS pantry_barcode_lookup ON pantry_items(barcode_key)');
+      database.execute('COMMIT');
+    } catch (_) {
+      database.execute('ROLLBACK');
+      rethrow;
+    }
   }
 
   final Database database;
@@ -73,16 +109,31 @@ class PantryDatabase {
         item.quantity > 1000000000 || (expiry != null && !PantryItem.validDateKey(expiry))) {
       throw const FormatException('Invalid pantry item.');
     }
-    final values = [name, item.quantity, unit, location, expiry];
+    final barcode = item.barcode?.trim();
+    final key = barcode == null || barcode.isEmpty ? null : pantryBarcodeKey(barcode);
+    if (barcode != null && barcode.isNotEmpty && key == null) {
+      throw const FormatException('Invalid product barcode.');
+    }
+    final values = [name, item.quantity, unit, location, expiry,
+      if (key != null) barcode else null, key];
     if (item.id == null) {
-      database.execute('INSERT INTO pantry_items (name,quantity,unit,location,expiry) VALUES (?,?,?,?,?)', values);
+      database.execute('INSERT INTO pantry_items (name,quantity,unit,location,expiry,barcode,barcode_key) VALUES (?,?,?,?,?,?,?)', values);
     } else {
-      database.execute('UPDATE pantry_items SET name=?,quantity=?,unit=?,location=?,expiry=? WHERE id=?', [...values, item.id]);
+      database.execute('UPDATE pantry_items SET name=?,quantity=?,unit=?,location=?,expiry=?,barcode=?,barcode_key=? WHERE id=?', [...values, item.id]);
     }
   }
 
-  List<PantryItem> load() => database.select(
-    'SELECT id,name,quantity,unit,location,expiry FROM pantry_items ORDER BY name COLLATE NOCASE,id',
+  List<PantryItem> load() => _items();
+
+  List<PantryItem> findBarcode(String barcode) {
+    final key = pantryBarcodeKey(barcode);
+    return key == null ? [] : _items(key);
+  }
+
+  List<PantryItem> _items([String? key]) => database.select(
+    'SELECT id,name,quantity,unit,location,expiry,barcode FROM pantry_items'
+    '${key == null ? '' : ' WHERE barcode_key=?'} ORDER BY name COLLATE NOCASE,id',
+    key == null ? [] : [key],
   ).map((row) => PantryItem(
     id: row['id'] as int,
     name: row['name'] as String,
@@ -90,6 +141,7 @@ class PantryDatabase {
     unit: row['unit'] as String,
     location: row['location'] as String,
     expiry: row['expiry'] as String?,
+    barcode: row['barcode'] as String?,
   )).toList();
 
   void remove(int id) => database.execute('DELETE FROM pantry_items WHERE id=?', [id]);

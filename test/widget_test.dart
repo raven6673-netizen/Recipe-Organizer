@@ -31,6 +31,27 @@ void main() {
     expect(find.text('2.5 • Top shelf'), findsOneWidget);
   });
 
+  testWidgets('Manual barcode lookup opens the saved item without changing stock', (tester) async {
+    PantryStore.testDatabase!.put(const PantryItem(
+      name: 'Test oats', quantity: 2, barcode: '036000291452',
+    ));
+    await tester.pumpWidget(const RecipeOrganizer());
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Pantry')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Find or add by barcode'));
+    await tester.pumpAndSettle();
+    final digits = find.widgetWithText(TextFormField, 'Barcode digits');
+    await tester.enterText(digits, '036000291453');
+    await tester.tap(find.text('Look up'));
+    await tester.pumpAndSettle();
+    expect(find.text('Check all the digits on the barcode'), findsOneWidget);
+    await tester.enterText(digits, '0036000291452');
+    await tester.tap(find.text('Look up'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit pantry item'), findsOneWidget);
+    expect(PantryStore.testDatabase!.load().single.quantity, 2);
+  });
+
   testWidgets('Wide layout uses desktop navigation', (tester) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = const Size(1280, 800);
