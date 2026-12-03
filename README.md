@@ -22,4 +22,4 @@ Offline-first Android and Windows household cookbook and kitchen manager. Public
 Never commit secrets, signing keys, household data or private photos. Use OS-backed credential storage and server-side access controls. Shared keys must stay server-side. Require household isolation, recoverable edits, idempotent sync, signed updates and migration tests. AI output must not silently alter original quantities, temperatures or times.
 
 ## Status
-The 0.4 development phase starts with [local household profiles](docs/household-sync.md). The app keeps each profile’s cookbook, pantry and allergen preferences separate on the device. Cloud accounts, invitations and synchronization are not enabled yet.
+The 0.4 development phase starts with [local household profiles](docs/household-sync.md). The app keeps each profile’s cookbook, pantry and allergen preferences separate on the device. A server-side migration adds cloud household membership and invite rules for testing. The app is not connected to a cloud service, and accounts, invitations and synchronization are not enabled in the app yet.

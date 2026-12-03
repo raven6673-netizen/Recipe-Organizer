@@ -16,14 +16,34 @@ with access to that device out of the app.
 This development APK is installed as a separate Android app and does not
 access another installation's data. The existing app should stay installed.
 
+## Cloud household access (server only)
+
+The development migration adds household creation, renaming, and a member
+roster. All members have the same permissions. Signed-out requests, anonymous
+Auth users, and nonmembers cannot read another household. Only a verified
+signed-in member can create a single-use invite. Codes expire after 24 hours;
+they are returned once and only their hashes are stored. Share a code privately
+with the intended person: it is a bearer code, not an email-bound invitation.
+Members can revoke a pending invite or leave without deleting household data;
+the last member cannot leave through the app flow.
+
+The migration is not deployed and the app has no cloud connection yet. CI
+checks the SQL against disposable PostgreSQL using a minimal Auth substitute.
+Before using the migration with private data, verify actual Supabase Auth,
+PostgREST, API schema settings, logging of request bodies, account deletion and
+invitation delivery on a dedicated staging project. Do not expose the
+`recipe_household_private` schema. The Auth substitute must never be applied
+to Supabase. Recipes, pantry items, photos and preferences are not sent or
+stored by this migration.
+
 ## Cloud gates before syncing private data
 
 - Add opt-in account setup (email/password, Google, Microsoft); persist
   sessions using OS-backed secure storage. Keep the offline app usable while
   signed out. Never embed a service-role credential.
-- Add isolated cloud households, equal member permissions, invitations and
-  membership enforcement on the server. Verify anonymous users and members of
-  another household cannot read or write any records or photos.
+- Wire the tested household and invite endpoints into the app. Test against
+  actual staging sign-ins before connecting a real household. New tables for
+  recipes, pantry items and photos will need their own isolation tests.
 - Introduce global record identifiers, versioned changes and deletions,
   idempotent retries, and conflict recovery with actor attribution. Test with
   synthetic data on two test accounts before connecting a real household.
