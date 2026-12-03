@@ -1,6 +1,6 @@
 # First device test: offline cookbook and PDF import
 
-Use the **0.1.0-dev.6+8 debug packages** from [Virtual development builds #64](https://github.com/raven6673-netizen/Recipe-Organizer/actions/runs/46998952190#artifacts), app commit `da864a3`. The builds passed Flutter analysis and tests. [Virtual launch checks #1](https://github.com/raven6673-netizen/Recipe-Organizer/actions/runs/47000140601) separately records whether those same packages open in hosted environments. A hosted launch does not verify camera capture, offline OCR, local file dialogs, or printing on real hardware.
+Use the **0.1.0-dev.6+8 debug packages** from [Virtual development builds #64](https://github.com/raven6673-netizen/Recipe-Organizer/actions/runs/46998952190#artifacts), app commit `da864a3`. The builds passed Flutter analysis and tests. [Virtual launch checks #5](https://github.com/raven6673-netizen/Recipe-Organizer/actions/runs/47002977212) passed on those same packages: Android installed and opened in an Android 15 emulator, and the Windows bundle opened a window on the hosted runner. A hosted launch does not verify camera capture, offline OCR, local file dialogs, or printing on real hardware.
 
 Use a test device or profile and synthetic recipes only. Do not uninstall an existing copy that contains data you need: an uninstall can remove the local cookbook. These are development packages, not production installers.
 
