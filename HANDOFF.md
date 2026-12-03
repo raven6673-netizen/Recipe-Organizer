@@ -5,5 +5,9 @@ AI: capability-based provider adapters, official subscription sign-in only after
 Release: signed APK and Windows installer; validate signatures and version before update. No signing or store accounts configured.
 Do not claim tests or builds passed without evidence. No license chosen yet; obtain owner approval before adding one.
 
-## Latest import progress
-Both workflows passed on 40cbfda (foundation #64, virtual #59), including Android camera and printed OCR. PDF attachment preservation added in 8206aaf with regression tests in d8a9069. PDF header and 10 MB size checks are not full PDF validation. Automatic PDF text extraction and viewing/export remain unimplemented; users can manually transcribe or paste text. Verify CI on latest revision before adding a cross-platform PDF extraction dependency. Physical testing pending.
+## Current device-test candidate: 0.1.0-dev.6+8
+
+- App commit `da864a3`: Foundation checks #70 and [Virtual development builds #64](https://github.com/raven6673-netizen/Recipe-Organizer/actions/runs/46998952190#artifacts) passed. Android and Windows debug packages are available.
+- Original PDF attachment, preview, and export are implemented. Android can render and recognize printed PDF pages locally, with an explicit review before updating the editor. Windows automatic extraction and website import are still pending. File size and header checks do not establish that a PDF is valid or readable.
+- [Virtual launch checks #1](https://github.com/raven6673-netizen/Recipe-Organizer/actions/runs/47000140601) installs and opens the exact Android package in an emulator and verifies that the Windows bundle starts and opens a window. This is a startup check only; it does not verify the camera, OCR, file dialogs, or printing.
+- After both virtual launch checks pass, stop at the [first physical test checklist](docs/FIRST-DEVICE-TEST.md). Do not start the next feature milestone until the Android camera and offline OCR and the Windows file/printing checks have been tried on real devices. Record verified results separately from the broader release gates in [TESTING.md](docs/TESTING.md).
