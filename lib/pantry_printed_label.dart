@@ -218,32 +218,10 @@ class PantryPrintedLabel {
   static String _repairIngredientsHeading(String text) {
     final lines = _lines(text);
     if (lines.any(_ingredients.hasMatch)) return text;
-    final fuzzy = RegExp(r'^[a-z1]{1,4}redients?\s*[:;]\s*(.+)(String text) => text.replaceAllMapped(
-    RegExp(
-      r'([.;])\s+(?=(?:contains|may\s+(?:also\s+)?contain)\s*:)',
+    final fuzzy = RegExp(
+      r'^[a-z1]{1,4}redients?\s*[:;]\s*(.+)$',
       caseSensitive: false,
-    ),
-    (match) => '${match[1]}\n',
-  );
-
-  /// Keep previous reviewed warnings instead of replacing them with a side photo.
-  /// Do not split multi-line warnings into independent statements.
-  static String? mergeClaims(String previous, String reviewed) {
-    final blocks = <String>{
-      ...previous.trim().split(RegExp(r'\n[ \t]*\n')),
-      reviewed.trim(),
-    }..remove('');
-    final combined = blocks.join('\n\n');
-    return combined.length <= maxLength ? combined : null;
-  }
-
-  static String _bounded(Iterable<String> lines) {
-    final value = lines.join('\n');
-    return value.length <= maxLength ? value : '';
-  }
-}
-,
-        caseSensitive: false);
+    );
     final matches = <int, String>{};
     for (var i = 0; i < lines.length; i++) {
       final value = fuzzy.firstMatch(lines[i])?.group(1);
