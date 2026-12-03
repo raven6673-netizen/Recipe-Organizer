@@ -149,7 +149,8 @@ class _WraparoundReviewState extends State<_WraparoundReview> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text('Compare this draft with the entire label. It replaces the item’s '
-                'ingredient text when applied. A scan can miss ingredients or warnings.'),
+                'ingredient text when applied. A scan can miss ingredients or warnings. ' 
+                'Leaving warnings blank keeps any previously saved warning text.'),
             if (!widget.draft.startsAtHeading)
               const Text('No Ingredients heading was read at the start. Check that the first ingredients are included.'),
             if (widget.draft.unmatchedPhotos.isNotEmpty)

@@ -45,8 +45,6 @@ void main() {
 
   testWidgets('pantry captures multiple photos, reviews, and saves draft text',
       (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(500, 1050);
     addTearDown(tester.view.resetPhysicalSize);
@@ -95,5 +93,5 @@ void main() {
     expect(item.printedLabel[PantryLabelField.ingredients],
         'Tomatoes, sea salt, vegetable broth, celery.');
     expect(item.printedLabel[PantryLabelField.claims], 'Contains: celery.');
-  });
+  }, variant: const TargetPlatformVariant({TargetPlatform.android}));
 }
