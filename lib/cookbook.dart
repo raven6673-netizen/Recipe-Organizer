@@ -14,6 +14,7 @@ import 'ingredient.dart';
 import 'recipe_pdf.dart';
 import 'recipe_pdf_reading_order.dart';
 import 'recipe_pdf_text_layer.dart';
+import 'recipe_scan_review.dart';
 import 'website_recipe_import.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -418,23 +419,57 @@ class _RecipeEditorState extends State<RecipeEditor> {
     }
   }
   bool recognizing = false;
+  RecipeScanQuality _scanQuality(RecognizedText result) => RecipeScanQuality.measure([
+    for (final block in result.blocks)
+      for (final line in block.lines)
+        ScanLineEvidence(line.text.trim().length, line.angle, line.confidence),
+  ]);
+
   Future<void> recognizeScan() async {
-    if (recognizing || acquiringScans || scanPages.isEmpty || widget.recipe?.originalSource.isNotEmpty == true) {
+    if (recognizing || acquiringScans || importingWebsite || scanPages.isEmpty ||
+        widget.recipe?.originalSource.isNotEmpty == true) {
       return;
     }
     setState(() => recognizing = true);
     Directory? temporary;
     final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
     try {
-      temporary = await Directory.systemTemp.createTemp('recipe_ocr_');
-      final recognizedPages = <String>[];
+      final folder = await Directory.systemTemp.createTemp('recipe_ocr_');
+      temporary = folder;
+      final drafts = <String>[];
+      final qualities = <RecipeScanQuality>[];
+      final displayTurns = List<int>.of(scanTurns);
       var length = 0;
       for (var index = 0; index < scanPages.length; index++) {
-        final bytes = await _scanForRecognition(base64Decode(scanPages[index]), scanTurns[index]);
+        final original = base64Decode(scanPages[index]);
+        Future<RecognizedText> detect(int turns) async {
+          final bytes = await _scanForRecognition(original, turns);
+          final png = bytes.length > 8 && bytes[0] == 137 && bytes[1] == 80;
+          final file = await File('${folder.path}/scan-$index-$turns.${png ? 'png' : 'jpg'}')
+              .writeAsBytes(bytes);
+          return recognizer.processImage(InputImage.fromFilePath(file.path));
+        }
+
         if (!mounted) return;
-        final png = bytes.length > 8 && bytes[0] == 137 && bytes[1] == 80;
-        final file = await File('${temporary.path}/scan-$index.${png ? 'png' : 'jpg'}').writeAsBytes(bytes);
-        final result = await recognizer.processImage(InputImage.fromFilePath(file.path));
+        var result = await detect(displayTurns[index]);
+        var quality = _scanQuality(result);
+        // A manually rotated original stays under the user's control.
+        final suggested = quality.suggestedQuarterTurns;
+        if (displayTurns[index] == 0 && suggested != 0 && mounted) {
+          try {
+            final trial = await detect(suggested);
+            final trialQuality = _scanQuality(trial);
+            if (quality.prefers(trialQuality)) {
+              result = trial;
+              quality = trialQuality;
+              displayTurns[index] = suggested;
+            }
+          } catch (_) {
+            // Keep the first pass for review when the rotation retry cannot run.
+          }
+        }
+        if (!mounted) return;
+
         final text = RecipePdfReadingOrder.arrange(result.text, [
           for (final block in result.blocks)
             for (final line in block.lines)
@@ -443,16 +478,69 @@ class _RecipeEditorState extends State<RecipeEditor> {
         ]);
         length += text.length + 2;
         if (length > 100000) throw const FormatException('Text exceeds limit');
-        if (text.trim().isNotEmpty) recognizedPages.add(text);
+        drafts.add(text);
+        qualities.add(quality);
       }
       if (!mounted) return;
-      final recognized = RecipeTextDraft.decodeSource(utf8.encode(recognizedPages.join('\n\n')));
-      final accepted = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-        title: const Text('Review scanned text'),
-        content: SingleChildScrollView(child: SelectableText('Check all pages and quantities. Handwriting may need manual transcription. Add Ingredients and Instructions headings in the editor if your card has none.\n\n$recognized')),
-        actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Use text in editor'))],
-      ));
-      if (!mounted || accepted != true) return;
+      var acknowledged = false;
+      final reviewed = await showDialog<String>(context: context, builder: (context) =>
+        StatefulBuilder(builder: (context, updateDialog) => AlertDialog(
+          title: const Text('Review scanned text'),
+          content: SizedBox(
+            width: 540,
+            child: SingleChildScrollView(child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Match the text to each original before using it. Check amounts, temperatures, times, and the order of the steps. Add Ingredients and Instructions headings where needed.'),
+                for (var index = 0; index < drafts.length; index++) ...[
+                  const SizedBox(height: 16),
+                  Text('Page ${index + 1}', style: Theme.of(context).textTheme.titleMedium),
+                  if (qualities[index].needsCare)
+                    const Text('Unclear scan. Correct or transcribe this page rather than relying on the recognized text.'),
+                  if (displayTurns[index] != scanTurns[index])
+                    const Text('The app rotated this page for recognition. Check that it is upright.'),
+                  Semantics(
+                    label: 'Original scan page ${index + 1}',
+                    image: true,
+                    child: RotatedBox(
+                      quarterTurns: displayTurns[index],
+                      child: Image.memory(base64Decode(scanPages[index]), height: 146,
+                          cacheWidth: 720, fit: BoxFit.contain),
+                    ),
+                  ),
+                  TextFormField(
+                    initialValue: drafts[index],
+                    minLines: 3,
+                    maxLines: 8,
+                    decoration: const InputDecoration(labelText: 'Correct or transcribe this page'),
+                    onChanged: (value) => updateDialog(() {
+                      drafts[index] = value;
+                      acknowledged = false;
+                    }),
+                  ),
+                ],
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('I checked the text against the original pages'),
+                  value: acknowledged,
+                  onChanged: (value) => updateDialog(() => acknowledged = value == true),
+                ),
+              ],
+            )),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: acknowledged && drafts.any((page) => page.trim().isNotEmpty)
+                  ? () => Navigator.pop(context, drafts.join('\n\n'))
+                  : null,
+              child: const Text('Use reviewed text'),
+            ),
+          ],
+        )));
+      if (!mounted || reviewed == null) return;
+      final accepted = RecipeTextDraft.decodeSource(utf8.encode(reviewed));
       if (source.text.isNotEmpty) {
         final replace = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
           title: const Text('Replace unsaved source text?'),
@@ -460,18 +548,19 @@ class _RecipeEditorState extends State<RecipeEditor> {
         ));
         if (!mounted || replace != true) return;
       }
-      source.text = recognized;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Review and correct recognized text before extracting ingredients and instructions.')));
+      source.text = accepted;
+      setState(() => scanTurns.setAll(0, displayTurns));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Reviewed text is in the editor. Add section headings before extracting the recipe if needed.'),
+      ));
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Text recognition failed or no readable text was found. Transcribe the scan manually.')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Text recognition failed or the text is too long. Transcribe the scan manually.')));
     } finally {
       try {
         await recognizer.close();
       } finally {
         try {
-          if (temporary != null) {
-            await temporary.delete(recursive: true);
-          }
+          if (temporary != null) await temporary.delete(recursive: true);
         } finally {
           if (mounted) setState(() => recognizing = false);
         }
