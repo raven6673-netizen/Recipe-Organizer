@@ -28,6 +28,20 @@ void main() {
 
   setUp(() { RecipeStore.testDatabase = RecipeDatabase(sqlite3.openInMemory()); });
   tearDown(() { RecipeStore.testDatabase?.close(); RecipeStore.testDatabase = null; });
+  test('scan pages and rotations survive serialization and toggling a favorite', () {
+    const recipe = Recipe(id: 'scan-test', title: 'Test card', ingredients: [], steps: [],
+        sourceImageBase64: 'front', sourceImageExtraBase64: ['back'],
+        sourceImageQuarterTurns: [3, 1]);
+    final restored = Recipe.fromJson(recipe.toJson()).toggleFavorite();
+    expect(restored.sourceScanPages, ['front', 'back']);
+    expect(restored.sourceImageQuarterTurns, [3, 1]);
+    final legacy = recipe.toJson()
+      ..remove('sourceImageExtraBase64')
+      ..remove('sourceImageQuarterTurns');
+    expect(Recipe.fromJson(legacy).sourceScanPages, ['front']);
+    expect(Recipe.fromJson(legacy).sourceImageQuarterTurns, isEmpty);
+  });
+
   test('Legacy recipe retains original ingredients and receives metadata defaults', () {
     final recipe = Recipe.fromJson({'id': 'old', 'title': 'Bread', 'ingredients': ['1/2 cup flour'], 'steps': ['Mix'], 'favorite': false});
     expect(recipe.ingredients, ['1/2 cup flour']);

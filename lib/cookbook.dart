@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:printing/printing.dart';
@@ -16,15 +18,18 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class Recipe {
-  const Recipe({required this.id, required this.title, required this.ingredients, required this.steps, this.favorite = false, this.servings = 0, this.prepMinutes = 0, this.cookMinutes = 0, this.category = '', this.notes = '', this.photoBase64 = '', this.originalSource = '', this.sourceImageBase64 = '', this.sourcePdfBase64 = ''});
+  const Recipe({required this.id, required this.title, required this.ingredients, required this.steps, this.favorite = false, this.servings = 0, this.prepMinutes = 0, this.cookMinutes = 0, this.category = '', this.notes = '', this.photoBase64 = '', this.originalSource = '', this.sourceImageBase64 = '', this.sourceImageExtraBase64 = const [], this.sourceImageQuarterTurns = const [], this.sourcePdfBase64 = ''});
   final String id, title;
   final List<String> ingredients, steps;
   final bool favorite;
   final int servings, prepMinutes, cookMinutes;
   final String category, notes, photoBase64, originalSource, sourceImageBase64, sourcePdfBase64;
-  Map<String, Object> toJson() => {'id': id, 'title': title, 'ingredients': ingredients, 'steps': steps, 'favorite': favorite, 'servings': servings, 'prepMinutes': prepMinutes, 'cookMinutes': cookMinutes, 'category': category, 'notes': notes, 'photoBase64': photoBase64, 'originalSource': originalSource, 'sourceImageBase64': sourceImageBase64, 'sourcePdfBase64': sourcePdfBase64};
-  factory Recipe.fromJson(Map<String, dynamic> json) => Recipe(id: json['id'] as String, title: json['title'] as String, ingredients: List<String>.from(json['ingredients'] as List), steps: List<String>.from(json['steps'] as List), favorite: json['favorite'] as bool, servings: json['servings'] as int? ?? 0, prepMinutes: json['prepMinutes'] as int? ?? 0, cookMinutes: json['cookMinutes'] as int? ?? 0, category: json['category'] as String? ?? '', notes: json['notes'] as String? ?? '', photoBase64: json['photoBase64'] as String? ?? '', originalSource: json['originalSource'] as String? ?? '', sourceImageBase64: json['sourceImageBase64'] as String? ?? '', sourcePdfBase64: json['sourcePdfBase64'] as String? ?? '');
-  Recipe toggleFavorite() => Recipe(id: id, title: title, ingredients: ingredients, steps: steps, favorite: !favorite, servings: servings, prepMinutes: prepMinutes, cookMinutes: cookMinutes, category: category, notes: notes, photoBase64: photoBase64, originalSource: originalSource, sourceImageBase64: sourceImageBase64, sourcePdfBase64: sourcePdfBase64);
+  final List<String> sourceImageExtraBase64;
+  final List<int> sourceImageQuarterTurns;
+  List<String> get sourceScanPages => [if (sourceImageBase64.isNotEmpty) sourceImageBase64, ...sourceImageExtraBase64];
+  Map<String, Object> toJson() => {'id': id, 'title': title, 'ingredients': ingredients, 'steps': steps, 'favorite': favorite, 'servings': servings, 'prepMinutes': prepMinutes, 'cookMinutes': cookMinutes, 'category': category, 'notes': notes, 'photoBase64': photoBase64, 'originalSource': originalSource, 'sourceImageBase64': sourceImageBase64, 'sourceImageExtraBase64': sourceImageExtraBase64, 'sourceImageQuarterTurns': sourceImageQuarterTurns, 'sourcePdfBase64': sourcePdfBase64};
+  factory Recipe.fromJson(Map<String, dynamic> json) => Recipe(id: json['id'] as String, title: json['title'] as String, ingredients: List<String>.from(json['ingredients'] as List), steps: List<String>.from(json['steps'] as List), favorite: json['favorite'] as bool, servings: json['servings'] as int? ?? 0, prepMinutes: json['prepMinutes'] as int? ?? 0, cookMinutes: json['cookMinutes'] as int? ?? 0, category: json['category'] as String? ?? '', notes: json['notes'] as String? ?? '', photoBase64: json['photoBase64'] as String? ?? '', originalSource: json['originalSource'] as String? ?? '', sourceImageBase64: json['sourceImageBase64'] as String? ?? '', sourceImageExtraBase64: List<String>.from(json['sourceImageExtraBase64'] as List? ?? const []), sourceImageQuarterTurns: List<int>.from(json['sourceImageQuarterTurns'] as List? ?? const []), sourcePdfBase64: json['sourcePdfBase64'] as String? ?? '');
+  Recipe toggleFavorite() => Recipe(id: id, title: title, ingredients: ingredients, steps: steps, favorite: !favorite, servings: servings, prepMinutes: prepMinutes, cookMinutes: cookMinutes, category: category, notes: notes, photoBase64: photoBase64, originalSource: originalSource, sourceImageBase64: sourceImageBase64, sourceImageExtraBase64: sourceImageExtraBase64, sourceImageQuarterTurns: sourceImageQuarterTurns, sourcePdfBase64: sourcePdfBase64);
 }
 
 class RecipePdfSource {
@@ -197,27 +202,116 @@ class _RecipeEditorState extends State<RecipeEditor> {
   late final notes = TextEditingController(text: widget.recipe?.notes);
   late final source = TextEditingController(text: widget.recipe?.originalSource);
   late String photoBase64 = widget.recipe?.photoBase64 ?? '';
-  late String sourceImageBase64 = widget.recipe?.sourceImageBase64 ?? '';
-  Future<void> pickPhoto({bool sourceImage = false, bool capture = false}) async {
+  late final List<String> scanPages = widget.recipe?.sourceScanPages ?? [];
+  late final List<int> scanTurns = List.generate(widget.recipe?.sourceScanPages.length ?? 0, (index) {
+    final saved = widget.recipe?.sourceImageQuarterTurns ?? const <int>[];
+    return index < saved.length ? saved[index] % 4 : 0;
+  });
+  static const maxScanPages = 6;
+  static const maxImageBytes = 10 * 1024 * 1024;
+  static const maxScanEncodedLength = 32 * 1024 * 1024;
+  static const imageTypes = [XTypeGroup(label: 'Images', extensions: ['jpg', 'jpeg', 'png'], mimeTypes: ['image/jpeg', 'image/png'])];
+  bool acquiringScans = false;
+
+  Future<String> _readImage(XFile file) async {
+    if (await file.length() > maxImageBytes) throw const FormatException('Photo too large');
+    final bytes = await file.readAsBytes();
+    if (bytes.length > maxImageBytes) throw const FormatException('Photo too large');
+    final codec = await ui.instantiateImageCodec(bytes, targetWidth: 128, allowUpscaling: false);
     try {
-      final file = capture
-          ? await camera.ImagePicker().pickImage(source: camera.ImageSource.camera)
-          : await openFile(acceptedTypeGroups: [const XTypeGroup(label: 'Images', extensions: ['jpg','jpeg','png'], mimeTypes: ['image/jpeg','image/png'])]);
-      if (file == null) return;
-      if (await file.length() > 10 * 1024 * 1024) throw const FormatException('Photo too large');
-      final bytes = await file.readAsBytes();
-      if (bytes.length > 10 * 1024 * 1024) throw const FormatException('Photo too large');
-      final image = await decodeImageFromList(bytes);
-      image.dispose();
-      if (mounted) {
-        setState(() {
-          if (sourceImage) { sourceImageBase64 = base64Encode(bytes); } else { photoBase64 = base64Encode(bytes); }
-        });
-      }
+      final frame = await codec.getNextFrame();
+      frame.image.dispose();
+    } finally {
+      codec.dispose();
+    }
+    return base64Encode(bytes);
+  }
+
+  Future<void> pickPhoto() async {
+    try {
+      final file = await openFile(acceptedTypeGroups: imageTypes);
+      if (file == null || !mounted) return;
+      final encoded = await _readImage(file);
+      if (mounted) setState(() => photoBase64 = encoded);
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Choose a readable image under 10 MB.')));
     }
   }
+
+  Future<void> addScanPages({bool capture = false}) async {
+    if (acquiringScans || recognizing || scanPages.length >= maxScanPages) return;
+    setState(() => acquiringScans = true);
+    try {
+      final List<XFile> selected;
+      if (capture) {
+        final file = await camera.ImagePicker().pickImage(source: camera.ImageSource.camera);
+        selected = file == null ? [] : [file];
+      } else {
+        selected = await openFiles(acceptedTypeGroups: imageTypes);
+      }
+      if (selected.isEmpty || !mounted) return;
+      if (scanPages.length + selected.length > maxScanPages) {
+        throw const FormatException('Too many scan pages');
+      }
+      final staged = <String>[];
+      var length = scanPages.fold(0, (sum, page) => sum + page.length);
+      for (final file in selected) {
+        final data = await _readImage(file);
+        length += data.length;
+        if (length > maxScanEncodedLength) throw const FormatException('Scan images too large');
+        staged.add(data);
+      }
+      if (!mounted) return;
+      setState(() {
+        scanPages.addAll(staged);
+        scanTurns.addAll(List.filled(staged.length, 0));
+      });
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Use up to 6 readable scan images, under 10 MB each and about 24 MB total. No pages were added.'),
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => acquiringScans = false);
+    }
+  }
+
+  Future<Uint8List> _scanForRecognition(Uint8List bytes, int turns) async {
+    if (turns == 0) return bytes;
+    final codec = await ui.instantiateImageCodec(bytes, targetWidth: 2200, allowUpscaling: false);
+    try {
+      final frame = await codec.getNextFrame();
+      final original = frame.image;
+      try {
+        final width = turns.isOdd ? original.height : original.width;
+        final height = turns.isOdd ? original.width : original.height;
+        final recorder = ui.PictureRecorder();
+        final canvas = ui.Canvas(recorder);
+        canvas.translate(width / 2, height / 2);
+        canvas.rotate(turns * math.pi / 2);
+        canvas.drawImage(original, Offset(-original.width / 2, -original.height / 2), ui.Paint());
+        final picture = recorder.endRecording();
+        try {
+          final rotated = await picture.toImage(width, height);
+          try {
+            final data = await rotated.toByteData(format: ui.ImageByteFormat.png);
+            if (data == null) throw const FormatException('Unable to rotate scan');
+            return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+          } finally {
+            rotated.dispose();
+          }
+        } finally {
+          picture.dispose();
+        }
+      } finally {
+        original.dispose();
+      }
+    } finally {
+      codec.dispose();
+    }
+  }
+
   late String sourcePdfBase64 = widget.recipe?.sourcePdfBase64 ?? '';
   static const maxPdfBytes = 10 * 1024 * 1024;
   Future<void> attachPdf() async {
@@ -263,7 +357,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
     }
   }
   Future<void> recognizePdf() async {
-    if (recognizing || sourcePdfBase64.isEmpty || !Platform.isAndroid ||
+    if (recognizing || acquiringScans || sourcePdfBase64.isEmpty || !Platform.isAndroid ||
         widget.recipe?.originalSource.isNotEmpty == true) {
       return;
     }
@@ -324,21 +418,37 @@ class _RecipeEditorState extends State<RecipeEditor> {
   }
   bool recognizing = false;
   Future<void> recognizeScan() async {
-    if (recognizing || sourceImageBase64.isEmpty || widget.recipe?.originalSource.isNotEmpty == true) return;
+    if (recognizing || acquiringScans || scanPages.isEmpty || widget.recipe?.originalSource.isNotEmpty == true) {
+      return;
+    }
     setState(() => recognizing = true);
     Directory? temporary;
     final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       temporary = await Directory.systemTemp.createTemp('recipe_ocr_');
-      final bytes = base64Decode(sourceImageBase64);
-      final png = bytes.length > 8 && bytes[0] == 137 && bytes[1] == 80;
-      final file = await File('${temporary.path}/scan.${png ? 'png' : 'jpg'}').writeAsBytes(bytes);
-      final result = await recognizer.processImage(InputImage.fromFilePath(file.path));
+      final recognizedPages = <String>[];
+      var length = 0;
+      for (var index = 0; index < scanPages.length; index++) {
+        final bytes = await _scanForRecognition(base64Decode(scanPages[index]), scanTurns[index]);
+        if (!mounted) return;
+        final png = bytes.length > 8 && bytes[0] == 137 && bytes[1] == 80;
+        final file = await File('${temporary.path}/scan-$index.${png ? 'png' : 'jpg'}').writeAsBytes(bytes);
+        final result = await recognizer.processImage(InputImage.fromFilePath(file.path));
+        final text = RecipePdfReadingOrder.arrange(result.text, [
+          for (final block in result.blocks)
+            for (final line in block.lines)
+              for (final word in line.elements)
+                RecipeOcrWord(word.text, word.boundingBox),
+        ]);
+        length += text.length + 2;
+        if (length > 100000) throw const FormatException('Text exceeds limit');
+        if (text.trim().isNotEmpty) recognizedPages.add(text);
+      }
       if (!mounted) return;
-      final recognized = RecipeTextDraft.decodeSource(utf8.encode(result.text));
+      final recognized = RecipeTextDraft.decodeSource(utf8.encode(recognizedPages.join('\n\n')));
       final accepted = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-        title: const Text('Review recognized text'),
-        content: SingleChildScrollView(child: SelectableText(recognized)),
+        title: const Text('Review scanned text'),
+        content: SingleChildScrollView(child: SelectableText('Check all pages and quantities. Handwriting may need manual transcription. Add Ingredients and Instructions headings in the editor if your card has none.\n\n$recognized')),
         actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Use text in editor'))],
       ));
       if (!mounted || accepted != true) return;
@@ -413,16 +523,60 @@ class _RecipeEditorState extends State<RecipeEditor> {
     body: SingleChildScrollView(padding: const EdgeInsets.all(24), child: Form(key: form, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       TextFormField(controller: title, decoration: const InputDecoration(labelText: 'Recipe name'), validator: (v) => (v ?? '').trim().isEmpty ? 'Enter a recipe name' : null),
       if (photoBase64.isNotEmpty) Image.memory(base64Decode(photoBase64), height: 150, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Text('Photo unavailable')),
-      TextButton(onPressed: pickPhoto, child: Text(photoBase64.isEmpty ? 'Add recipe photo' : 'Replace recipe photo')),
+      TextButton(onPressed: pickPhoto, child: Text(photoBase64.isEmpty ? 'Add cover photo' : 'Replace cover photo')),
       if (photoBase64.isNotEmpty) TextButton(onPressed: () => setState(() => photoBase64 = ''), child: const Text('Remove recipe photo')),
-      if (sourceImageBase64.isNotEmpty)
-        ExpansionTile(title: const Text('Original recipe scan'), children: [Image.memory(base64Decode(sourceImageBase64), height: 240, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Text('Scan unavailable'))]),
-      if (Platform.isAndroid && sourceImageBase64.isNotEmpty && widget.recipe?.originalSource.isNotEmpty != true)
-        TextButton(onPressed: recognizing ? null : recognizeScan, child: Text(recognizing ? 'Recognizing text…' : 'Recognize printed text')),
-      if (sourceImageBase64.isEmpty)
-        TextButton(onPressed: () => pickPhoto(sourceImage: true), child: const Text('Attach original recipe scan')),
-      if (Platform.isAndroid && sourceImageBase64.isEmpty)
-        TextButton(onPressed: () => pickPhoto(sourceImage: true, capture: true), child: const Text('Photograph original recipe')),
+      const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: Text('A cover photo is for display. Attach the front and back of a recipe card as scan pages.'),
+      ),
+      if (scanPages.isNotEmpty)
+        ExpansionTile(
+          title: Text('Original recipe scans (${scanPages.length})'),
+          children: [
+            for (var index = 0; index < scanPages.length; index++)
+              Column(children: [
+                Text('Page ${index + 1}'),
+                RotatedBox(
+                  quarterTurns: scanTurns[index],
+                  child: Image.memory(base64Decode(scanPages[index]), height: 200, fit: BoxFit.contain,
+                      errorBuilder: (_, error, stack) => const Text('Scan unavailable')),
+                ),
+                Wrap(children: [
+                  TextButton(
+                    onPressed: recognizing || acquiringScans ? null :
+                        () => setState(() => scanTurns[index] = (scanTurns[index] + 3) % 4),
+                    child: const Text('Rotate left'),
+                  ),
+                  if (index > 0)
+                    TextButton(
+                      onPressed: recognizing || acquiringScans ? null : () => setState(() {
+                        final page = scanPages.removeAt(index);
+                        final turns = scanTurns.removeAt(index);
+                        scanPages.insert(index - 1, page);
+                        scanTurns.insert(index - 1, turns);
+                      }),
+                      child: const Text('Move earlier'),
+                    ),
+                  TextButton(
+                    onPressed: recognizing || acquiringScans ? null : () => setState(() {
+                      scanPages.removeAt(index);
+                      scanTurns.removeAt(index);
+                    }),
+                    child: const Text('Remove page'),
+                  ),
+                ]),
+              ]),
+          ],
+        ),
+      if (Platform.isAndroid && scanPages.isNotEmpty && widget.recipe?.originalSource.isNotEmpty != true)
+        TextButton(onPressed: recognizing || acquiringScans ? null : recognizeScan,
+            child: Text(recognizing ? 'Recognizing text…' : 'Recognize scan text')),
+      if (scanPages.length < maxScanPages)
+        TextButton(onPressed: recognizing || acquiringScans ? null : addScanPages,
+            child: const Text('Attach scan photos')),
+      if (Platform.isAndroid && scanPages.length < maxScanPages)
+        TextButton(onPressed: recognizing || acquiringScans ? null : () => addScanPages(capture: true),
+            child: const Text('Photograph scan page')),
       if (widget.recipe?.originalSource.isNotEmpty == true)
         ExpansionTile(title: const Text('Original recipe source'), children: [SelectableText(widget.recipe!.originalSource)])
       else
@@ -447,9 +601,9 @@ class _RecipeEditorState extends State<RecipeEditor> {
       TextFormField(controller: ingredients, decoration: const InputDecoration(labelText: 'Ingredients (one per line)'), minLines: 4, maxLines: 12),
       TextFormField(controller: steps, decoration: const InputDecoration(labelText: 'Instructions (one step per line)'), minLines: 4, maxLines: 12),
       const SizedBox(height: 24),
-      FilledButton(onPressed: recognizing ? null : () {
+      FilledButton(onPressed: recognizing || acquiringScans ? null : () {
         if (!form.currentState!.validate()) return;
-        Navigator.pop(context, Recipe(id: widget.recipe?.id ?? DateTime.now().microsecondsSinceEpoch.toString(), title: title.text.trim(), ingredients: lines(ingredients.text), steps: lines(steps.text), favorite: widget.recipe?.favorite ?? false, servings: int.parse(servings.text), prepMinutes: int.parse(prep.text), cookMinutes: int.parse(cook.text), category: category.text.trim(), notes: notes.text.trim(), photoBase64: photoBase64, originalSource: widget.recipe?.originalSource.isNotEmpty == true ? widget.recipe!.originalSource : source.text, sourceImageBase64: sourceImageBase64, sourcePdfBase64: sourcePdfBase64));
+        Navigator.pop(context, Recipe(id: widget.recipe?.id ?? DateTime.now().microsecondsSinceEpoch.toString(), title: title.text.trim(), ingredients: lines(ingredients.text), steps: lines(steps.text), favorite: widget.recipe?.favorite ?? false, servings: int.parse(servings.text), prepMinutes: int.parse(prep.text), cookMinutes: int.parse(cook.text), category: category.text.trim(), notes: notes.text.trim(), photoBase64: photoBase64, originalSource: widget.recipe?.originalSource.isNotEmpty == true ? widget.recipe!.originalSource : source.text, sourceImageBase64: scanPages.isEmpty ? '' : scanPages.first, sourceImageExtraBase64: scanPages.skip(1).toList(), sourceImageQuarterTurns: List.of(scanTurns), sourcePdfBase64: sourcePdfBase64));
       }, child: const Text('Save recipe')),
     ]))),
   );
