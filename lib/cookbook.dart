@@ -228,7 +228,10 @@ class _RecipeEditorState extends State<RecipeEditor> {
       final encoded = RecipePdfSource.encode(bytes);
       if (!mounted || sourcePdfBase64.isNotEmpty) return;
       setState(() => sourcePdfBase64 = encoded);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Original PDF attached. Paste or transcribe its recipe text for review.')));
+      final message = Platform.isAndroid
+          ? 'PDF attached. Select Recognize PDF text to import the text for review.'
+          : 'PDF attached. Paste or transcribe the recipe text for review.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Choose a PDF file under 10 MB.')));
     }
