@@ -71,7 +71,7 @@ void main() {
     final requests = <String>[];
     PantryCatalog.testLookup = (barcode) async {
       requests.add(barcode);
-      return const PantryProductSuggestion(name: 'Example Oats', packageSize: '500 g');
+      return const PantryProductSuggestion(name: 'Example Oats', brand: 'Example Mills', packageSize: '350 g');
     };
     addTearDown(() => PantryCatalog.testLookup = null);
     tester.view.devicePixelRatio = 1;
@@ -94,13 +94,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(requests, ['96385074']);
     expect(tester.widget<TextFormField>(find.widgetWithText(TextFormField, 'Item name')).controller!.text, 'Example Oats');
-    expect(tester.widget<TextFormField>(find.widgetWithText(TextFormField, 'Package size (optional)')).controller!.text, '500 g');
+    expect(tester.widget<TextFormField>(find.widgetWithText(TextFormField, 'Brand (optional)')).controller!.text, 'Example Mills');
+    final size = find.widgetWithText(TextFormField, 'Package size (optional)');
+    expect(tester.widget<TextFormField>(size).controller!.text, '350 g');
+    await tester.ensureVisible(size);
+    await tester.enterText(size, '12 oz (340 g)');
     expect(tester.widget<TextFormField>(quantity).controller!.text, '3');
     expect(PantryStore.testDatabase!.load(), isEmpty);
     await tester.tap(find.text('Save item'));
     await tester.pumpAndSettle();
     final saved = PantryStore.testDatabase!.findBarcode('96385074').single;
-    expect([saved.name, saved.packageSize, saved.quantity], ['Example Oats', '500 g', 3]);
+    expect([saved.name, saved.brand, saved.packageSize, saved.quantity],
+        ['Example Oats', 'Example Mills', '12 oz (340 g)', 3]);
   });
 
   testWidgets('Wide layout uses desktop navigation', (tester) async {

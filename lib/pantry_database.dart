@@ -25,10 +25,10 @@ enum PantryExpiry { undated, fresh, soon, past }
 
 class PantryItem {
   const PantryItem({this.id, required this.name, required this.quantity,
-    this.unit = '', this.location = '', this.expiry, this.barcode, this.packageSize = ''});
+    this.unit = '', this.location = '', this.expiry, this.barcode, this.packageSize = '', this.brand = ''});
 
   final int? id;
-  final String name, unit, location, packageSize;
+  final String name, unit, location, packageSize, brand;
   final double quantity;
   final String? expiry, barcode;
 
@@ -60,7 +60,7 @@ class PantryItem {
   }
 
   bool matches(String query) {
-    final text = '$name $location $unit ${barcode ?? ''}'.toLowerCase();
+    final text = '$name $brand $location $unit ${barcode ?? ''}'.toLowerCase();
     return query.trim().toLowerCase().split(RegExp(r'\s+')).every(text.contains);
   }
 }
@@ -77,7 +77,8 @@ class PantryDatabase {
         expiry TEXT,
         barcode TEXT,
         barcode_key TEXT,
-        package_size TEXT NOT NULL DEFAULT ''
+        package_size TEXT NOT NULL DEFAULT '',
+        brand TEXT NOT NULL DEFAULT ''
       )
     ''');
     database.execute('BEGIN IMMEDIATE');
@@ -92,6 +93,9 @@ class PantryDatabase {
       }
       if (!columns.contains('package_size')) {
         database.execute("ALTER TABLE pantry_items ADD COLUMN package_size TEXT NOT NULL DEFAULT ''");
+      }
+      if (!columns.contains('brand')) {
+        database.execute("ALTER TABLE pantry_items ADD COLUMN brand TEXT NOT NULL DEFAULT ''");
       }
       database.execute('CREATE INDEX IF NOT EXISTS pantry_barcode_lookup ON pantry_items(barcode_key)');
       database.execute('COMMIT');
@@ -109,8 +113,9 @@ class PantryDatabase {
     final location = item.location.trim();
     final expiry = item.expiry;
     final packageSize = item.packageSize.trim();
+    final brand = item.brand.trim();
     if (name.isEmpty || name.length > 120 || unit.length > 40 ||
-        location.length > 80 || packageSize.length > 80 || !item.quantity.isFinite || item.quantity < 0 ||
+        location.length > 80 || packageSize.length > 80 || brand.length > 80 || !item.quantity.isFinite || item.quantity < 0 ||
         item.quantity > 1000000000 || (expiry != null && !PantryItem.validDateKey(expiry))) {
       throw const FormatException('Invalid pantry item.');
     }
@@ -120,11 +125,11 @@ class PantryDatabase {
       throw const FormatException('Invalid product barcode.');
     }
     final values = [name, item.quantity, unit, location, expiry,
-      if (key != null) barcode else null, key, packageSize];
+      if (key != null) barcode else null, key, packageSize, brand];
     if (item.id == null) {
-      database.execute('INSERT INTO pantry_items (name,quantity,unit,location,expiry,barcode,barcode_key,package_size) VALUES (?,?,?,?,?,?,?,?)', values);
+      database.execute('INSERT INTO pantry_items (name,quantity,unit,location,expiry,barcode,barcode_key,package_size,brand) VALUES (?,?,?,?,?,?,?,?,?)', values);
     } else {
-      database.execute('UPDATE pantry_items SET name=?,quantity=?,unit=?,location=?,expiry=?,barcode=?,barcode_key=?,package_size=? WHERE id=?', [...values, item.id]);
+      database.execute('UPDATE pantry_items SET name=?,quantity=?,unit=?,location=?,expiry=?,barcode=?,barcode_key=?,package_size=?,brand=? WHERE id=?', [...values, item.id]);
     }
   }
 
@@ -136,7 +141,7 @@ class PantryDatabase {
   }
 
   List<PantryItem> _items([String? key]) => database.select(
-    'SELECT id,name,quantity,unit,location,expiry,barcode,package_size FROM pantry_items'
+    'SELECT id,name,quantity,unit,location,expiry,barcode,package_size,brand FROM pantry_items'
     '${key == null ? '' : ' WHERE barcode_key=?'} ORDER BY name COLLATE NOCASE,id',
     key == null ? [] : [key],
   ).map((row) => PantryItem(
@@ -148,6 +153,7 @@ class PantryDatabase {
     expiry: row['expiry'] as String?,
     barcode: row['barcode'] as String?,
     packageSize: row['package_size'] as String,
+    brand: row['brand'] as String,
   )).toList();
 
   void remove(int id) => database.execute('DELETE FROM pantry_items WHERE id=?', [id]);

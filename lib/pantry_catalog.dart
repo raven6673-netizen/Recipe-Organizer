@@ -5,10 +5,11 @@ import 'dart:io';
 import 'pantry_database.dart';
 
 class PantryProductSuggestion {
-  const PantryProductSuggestion({this.name = '', this.packageSize = ''});
+  const PantryProductSuggestion({this.name = '', this.packageSize = '', this.brand = ''});
 
   final String name;
   final String packageSize;
+  final String brand;
 }
 
 class PantryCatalogUnavailable implements Exception {
@@ -44,7 +45,7 @@ class PantryCatalog {
     final uri = Uri.https(
       'world.openfoodfacts.org',
       '/api/v2/product/$barcode.json',
-      {'fields': 'code,product_name,quantity'},
+      {'fields': 'code,product_name,quantity,brands'},
     );
     final request = await client.getUrl(uri);
     request.followRedirects = false;
@@ -82,8 +83,9 @@ class PantryCatalog {
     }
     final name = _displayText(product['product_name'], 120);
     final size = _displayText(product['quantity'], 80);
-    if (name.isEmpty && size.isEmpty) return null;
-    return PantryProductSuggestion(name: name, packageSize: size);
+    final brand = _displayText(product['brands'], 80);
+    if (name.isEmpty && size.isEmpty && brand.isEmpty) return null;
+    return PantryProductSuggestion(name: name, packageSize: size, brand: brand);
   }
 
   static String _displayText(Object? value, int limit) {

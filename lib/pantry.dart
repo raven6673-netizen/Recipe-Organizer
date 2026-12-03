@@ -7,6 +7,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'pantry_catalog.dart';
 import 'pantry_database.dart';
+import 'pantry_label_scan.dart';
 
 enum _Filter { all, attention, empty }
 
@@ -163,6 +164,7 @@ class _PantryState extends State<Pantry> {
           title: Text(item.name),
           subtitle: Text([
             item.displayQuantity,
+            if (item.brand.isNotEmpty) 'Brand: ${item.brand}',
             if (item.packageSize.isNotEmpty) 'Pack: ${item.packageSize}',
             if (item.location.isNotEmpty) item.location,
             if (item.expiry != null) switch (item.expiryOn(now)) {
@@ -189,6 +191,7 @@ class _PantryEditor extends StatefulWidget {
 class _PantryEditorState extends State<_PantryEditor> {
   final _form = GlobalKey<FormState>();
   late final _name = TextEditingController(text: widget.item?.name);
+  late final _brand = TextEditingController(text: widget.item?.brand);
   late final _quantity = TextEditingController(text: widget.item?.quantity.toString() ?? '1');
   late final _unit = TextEditingController(text: widget.item?.unit);
   late final _barcode = TextEditingController(
@@ -198,11 +201,13 @@ class _PantryEditorState extends State<_PantryEditor> {
   late final _packageSize = TextEditingController(text: widget.item?.packageSize);
   late String? _expiry = widget.item?.expiry;
   var _saving = false, _lookingUp = false;
-  String? _error, _catalogMessage, _lastLookupKey;
+  String? _error, _catalogMessage, _lastLookupKey, _labelMessage;
+  var _readingLabel = false;
 
   @override
   void dispose() {
     _name.dispose();
+    _brand.dispose();
     _quantity.dispose();
     _unit.dispose();
     _location.dispose();
@@ -227,6 +232,34 @@ class _PantryEditorState extends State<_PantryEditor> {
     if (mounted && date != null) setState(() => _expiry = PantryItem.dateKey(date));
   }
 
+  Future<void> _scanPrintedLabel() async {
+    if (_saving || _lookingUp || _readingLabel) return;
+    setState(() { _readingLabel = true; _labelMessage = null; });
+    try {
+      final text = await PantryLabelScanner.capture();
+      if (!mounted || text == null) return;
+      final options = PantryLabelOptions.fromText(text);
+      if (options.textLines.isEmpty && options.sizes.isEmpty) {
+        setState(() => _labelMessage = 'No label text found. Try again in better light or type the details.');
+        return;
+      }
+      final fields = await showDialog<PantryLabelDetails>(
+        context: context, builder: (context) => PantryLabelReview(options: options),
+      );
+      if (!mounted || fields == null) return;
+      if (fields.name?.isNotEmpty == true) _name.text = fields.name!;
+      if (fields.brand?.isNotEmpty == true) _brand.text = fields.brand!;
+      if (fields.size?.isNotEmpty == true) _packageSize.text = fields.size!;
+      setState(() => _labelMessage = 'Label details added to the draft. Check them before saving.');
+    } catch (_) {
+      if (mounted) {
+        setState(() => _labelMessage = 'Could not read the label. Check camera access or type the details.');
+      }
+    } finally {
+      if (mounted) setState(() => _readingLabel = false);
+    }
+  }
+
   Future<void> _lookupProduct() async {
     final code = _barcode.text.trim();
     final key = pantryBarcodeKey(code);
@@ -244,6 +277,10 @@ class _PantryEditorState extends State<_PantryEditor> {
           _name.text = product.name;
           filled = true;
         }
+        if (_brand.text.trim().isEmpty && product.brand.isNotEmpty) {
+          _brand.text = product.brand;
+          filled = true;
+        }
         if (_packageSize.text.trim().isEmpty && product.packageSize.isNotEmpty) {
           _packageSize.text = product.packageSize;
           filled = true;
@@ -255,7 +292,7 @@ class _PantryEditorState extends State<_PantryEditor> {
         _catalogMessage = product == null
             ? 'No match in Open Food Facts. You can still enter it manually.'
             : filled
-                ? 'Suggestions from Open Food Facts. Check them against the package before saving.'
+                ? 'Suggestions from Open Food Facts. Check the brand and size against the label before saving.'
                 : 'Open Food Facts found a match. Your entered details were kept.';
       });
     } on PantryCatalogUnavailable {
@@ -269,13 +306,13 @@ class _PantryEditorState extends State<_PantryEditor> {
   }
 
   Future<void> _save() async {
-    if (_saving || _lookingUp || !_form.currentState!.validate()) return;
+    if (_saving || _lookingUp || _readingLabel || !_form.currentState!.validate()) return;
     setState(() { _saving = true; _error = null; });
     try {
       final db = await PantryStore.open();
       db.put(PantryItem(id: widget.item?.id, name: _name.text, quantity: _parseAmount()!,
           unit: _unit.text, location: _location.text, expiry: _expiry, barcode: _barcode.text,
-          packageSize: _packageSize.text));
+          packageSize: _packageSize.text, brand: _brand.text));
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
       if (mounted) setState(() { _saving = false; _error = 'Could not save. Try again.'; });
@@ -288,10 +325,18 @@ class _PantryEditorState extends State<_PantryEditor> {
     content: SingleChildScrollView(child: Form(
       key: _form,
       child: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+          OutlinedButton.icon(
+            onPressed: _saving || _readingLabel || _lookingUp ? null : _scanPrintedLabel,
+            icon: const Icon(Icons.document_scanner_outlined),
+            label: Text(_readingLabel ? 'Reading label…' : 'Scan package label'),
+          ),
+        if (_labelMessage != null)
+          Semantics(liveRegion: true, child: Text(_labelMessage!)),
         if (widget.item == null && widget.barcode != null) ...[
           const Text('Optional: send only the barcode to Open Food Facts to look up product details.'),
           OutlinedButton(
-            onPressed: _saving || _lookingUp ||
+            onPressed: _saving || _lookingUp || _readingLabel ||
                 pantryBarcodeKey(_barcode.text) == null ||
                 pantryBarcodeKey(_barcode.text) == _lastLookupKey
                 ? null : _lookupProduct,
@@ -310,6 +355,8 @@ class _PantryEditorState extends State<_PantryEditor> {
           decoration: const InputDecoration(labelText: 'Unit', hintText: 'e.g. oz, jars')),
         TextFormField(controller: _location, enabled: !_saving, maxLength: 80,
           decoration: const InputDecoration(labelText: 'Storage location', hintText: 'e.g. fridge')),
+        TextFormField(controller: _brand, enabled: !_saving, maxLength: 80,
+          decoration: const InputDecoration(labelText: 'Brand (optional)')),
         TextFormField(
           controller: _barcode,
           enabled: !_saving && !_lookingUp,
@@ -322,7 +369,8 @@ class _PantryEditorState extends State<_PantryEditor> {
         ),
         TextFormField(controller: _packageSize, enabled: !_saving, maxLength: 80,
           decoration: const InputDecoration(
-            labelText: 'Package size (optional)', hintText: 'e.g. 500 g per bag',
+            labelText: 'Package size (optional)', hintText: 'e.g. 12 oz (340 g)',
+            helperText: 'Use the amount printed on the package.',
           )),
         Wrap(children: [
           TextButton(onPressed: _saving ? null : _date, child: Text(_expiry ?? 'Add expiry date')),
@@ -334,7 +382,7 @@ class _PantryEditorState extends State<_PantryEditor> {
     )),
     actions: [
       TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('Cancel')),
-      FilledButton(onPressed: _saving || _lookingUp ? null : _save, child: const Text('Save item')),
+      FilledButton(onPressed: _saving || _lookingUp || _readingLabel ? null : _save, child: const Text('Save item')),
     ],
   );
 }

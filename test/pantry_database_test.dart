@@ -3,6 +3,25 @@ import 'package:recipe_organizer/pantry_database.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  test('brand migration preserves existing label size and quantity', () {
+    final engine = sqlite3.openInMemory();
+    engine.execute('CREATE TABLE pantry_items (id INTEGER PRIMARY KEY, name TEXT, '
+        'quantity REAL, unit TEXT, location TEXT, expiry TEXT, barcode TEXT, barcode_key TEXT, '
+        'package_size TEXT NOT NULL)');
+    engine.execute('INSERT INTO pantry_items VALUES (7, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ['Oats', 3, 'bags', 'Shelf', null, '036000291452', '00036000291452', '12 oz (340 g)']);
+    final db = PantryDatabase(engine);
+    addTearDown(db.close);
+    final prior = db.findBarcode('036000291452').single;
+    expect([prior.brand, prior.quantity, prior.packageSize], ['', 3, '12 oz (340 g)']);
+    db.put(PantryItem(id: prior.id, name: prior.name, quantity: prior.quantity, unit: prior.unit,
+        barcode: prior.barcode, packageSize: prior.packageSize, brand: ' Example Mills '));
+    final updated = db.findBarcode('036000291452').single;
+    expect(updated.brand, 'Example Mills');
+    expect(updated.matches('example mills'), isTrue);
+    expect(updated.packageSize, '12 oz (340 g)');
+  });
+
   test('package size migrates without changing barcode stock or unit', () {
     final engine = sqlite3.openInMemory();
     engine.execute('CREATE TABLE pantry_items (id INTEGER PRIMARY KEY, name TEXT, '

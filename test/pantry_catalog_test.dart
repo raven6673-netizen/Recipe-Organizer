@@ -6,10 +6,11 @@ void main() {
     final suggestion = PantryCatalog.parseResponse({
       'status': 1,
       'code': '0036000291452',
-      'product': {'product_name': ' Example   Oats ', 'quantity': '500 g'},
+      'product': {'product_name': ' Example   Oats ', 'quantity': '500 g', 'brands': ' Example Mills '},
     }, '036000291452');
     expect(suggestion?.name, 'Example Oats');
     expect(suggestion?.packageSize, '500 g');
+    expect(suggestion?.brand, 'Example Mills');
   });
   test('missing products can be entered manually', () {
     expect(PantryCatalog.parseResponse({'status': 0}, '036000291452'), isNull);

@@ -1,7 +1,7 @@
-name: Android online lookup preview
+name: Android pantry brand preview
 on:
   push:
-    branches: [feature/pantry-online-lookup]
+    branches: [feature/pantry-brand]
     paths:
       - '.github/workflows/android-online-lookup-preview.yml'
       - 'lib/**'
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   preview:
-    if: github.ref == 'refs/heads/feature/pantry-online-lookup'
+    if: github.ref == 'refs/heads/feature/pantry-brand'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,13 +40,13 @@ jobs:
           source = gradle.read_text()
           old = 'applicationId = "com.recipeorganizer.recipe_organizer"'
           assert source.count(old) == 1
-          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.lookuppreview"'))
+          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.brandpreview"'))
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           source = manifest.read_text()
           label = 'android:label="recipe_organizer"'
           assert source.count(label) == 1
-          source = source.replace(label, 'android:label="Recipe Organizer Preview"')
+          source = source.replace(label, 'android:label="Recipe Organizer Brand Preview"')
           if 'android.permission.INTERNET' not in source:
               assert source.count("<application") == 1
               source = source.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application')
@@ -61,12 +61,12 @@ jobs:
           tool="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)/aapt"
           apk=build/app/outputs/flutter-apk/app-debug.apk
           "$tool" dump badging "$apk" > badging.txt
-          grep -F "package: name='com.recipeorganizer.recipe_organizer.lookuppreview'" badging.txt
-          grep -Fx "application-label:'Recipe Organizer Preview'" badging.txt
+          grep -F "package: name='com.recipeorganizer.recipe_organizer.brandpreview'" badging.txt
+          grep -Fx "application-label:'Recipe Organizer Brand Preview'" badging.txt
           grep -Fx "uses-permission: name='android.permission.INTERNET'" badging.txt
-          cp "$apk" RecipeOrganizer-OnlineLookup-Preview.apk
+          cp "$apk" RecipeOrganizer-Brand-Preview.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: android-online-lookup-preview
-          path: RecipeOrganizer-OnlineLookup-Preview.apk
+          name: android-pantry-brand-preview
+          path: RecipeOrganizer-Brand-Preview.apk
           if-no-files-found: error
