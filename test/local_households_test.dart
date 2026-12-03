@@ -105,7 +105,12 @@ void main() {
     await tester.pumpAndSettle();
 
     Future<void> tap(String label) async {
-      final target = find.text(label);
+      final target = label == 'Household'
+          ? find.descendant(
+              of: find.byType(NavigationBar),
+              matching: find.text(label),
+            )
+          : find.text(label);
       await tester.ensureVisible(target);
       await tester.tap(target);
       await tester.pumpAndSettle();
