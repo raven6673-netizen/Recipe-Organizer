@@ -119,6 +119,29 @@ sign-out/cache policy, and an explicit enrollment and upload screen. If
 membership is lost, block viewing or uploading and handle pending changes
 without silently discarding them.
 
+## Disposable two-account integration check
+
+The [local integration workflow](../.github/workflows/household-staging.yml)
+starts Supabase locally on a GitHub runner, applies both application migrations
+and runs a Dart smoke test with two disposable Auth accounts. It does not link
+a hosted project or use the Auth shim. The app client calls real local Auth and
+PostgREST through a loopback-only transport. The check covers sign-in,
+outsider denial, single-use invitations, a conflicting edit, replay after a
+lost reply, deletion, and session invalidation. Temporary keys and logs stay
+on the runner and are not uploaded.
+
+To rerun on an isolated checkout with Docker, Flutter and the
+[Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started),
+initialize a fresh local project with `supabase init`, then `supabase start`.
+Run `flutter pub get`. With a private temporary file, redirect
+`supabase status -o env` into that file and pass its path to
+`dart run tool/check_household_staging.dart`. Use a fresh local stack, never a
+hosted service. Delete the file and stop the disposable stack when finished.
+
+This check does not validate a hosted tenant, Google or Microsoft OAuth,
+membership revalidation for the eventual live cache screen, or onboarding and
+upload consent. It does not alter the Android preview.
+
 ## Cloud gates before syncing private data
 
 - Add opt-in account setup (email/password, Google, Microsoft); persist
