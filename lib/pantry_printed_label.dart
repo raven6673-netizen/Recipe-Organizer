@@ -14,7 +14,8 @@ enum PantryLabelField {
 enum PantryPackagePanel {
   front('Front of package'),
   nutrition('Nutrition and ingredients'),
-  directions('Cooking directions');
+  directions('Cooking directions'),
+  wraparound('Ingredients around a can (multiple photos)');
 
   const PantryPackagePanel(this.title);
   final String title;
@@ -143,6 +144,27 @@ class PantryPrintedLabel {
       if (ingredients.isNotEmpty) PantryLabelField.ingredients: _bounded(ingredients),
       if (claims.isNotEmpty) PantryLabelField.claims: _bounded(claims),
     };
+  }
+
+  /// The camera is aimed at ingredients. A continuation can lack a heading,
+  /// but known nutrition/claim/footer headings still delimit its text.
+  static ({String ingredients, String warnings, bool hasHeading}) ingredientsPhoto(
+    String text,
+  ) {
+    final lines = _lines(text);
+    final hasHeading = lines.any(_ingredients.hasMatch);
+    final input = hasHeading ? text : 'Ingredients:\n$text';
+    final fields = suggest(PantryPackagePanel.nutrition, input);
+    final rawWarnings = fields[PantryLabelField.claims] ?? '';
+    // Do not turn a cropped fragment into a new positive free-from claim.
+    final warnings = rawWarnings.split('\n')
+        .where((line) => !DietaryCheck.isStandaloneFreeClaim(line))
+        .join('\n');
+    return (
+      ingredients: fields[PantryLabelField.ingredients] ?? '',
+      warnings: warnings,
+      hasHeading: hasHeading,
+    );
   }
 
   static String _bounded(Iterable<String> lines) {

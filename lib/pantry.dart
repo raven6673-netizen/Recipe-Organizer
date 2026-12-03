@@ -11,6 +11,7 @@ import 'dietary_preferences.dart';
 import 'dietary_symbols.dart';
 import 'dietary_watch.dart';
 import 'pantry_label_scan.dart';
+import 'pantry_wraparound_scan.dart';
 import 'pantry_nutrition_rows.dart';
 import 'pantry_printed_label.dart';
 
@@ -322,6 +323,19 @@ class _PantryEditorState extends State<_PantryEditor> {
     if (!mounted || panel == null) return;
     setState(() { _readingLabel = true; _labelMessage = null; });
     try {
+      if (panel == PantryPackagePanel.wraparound) {
+        final reviewed = await Navigator.of(context).push<Map<PantryLabelField, String>>(
+          MaterialPageRoute(builder: (_) => PantryWraparoundScan(
+            existingWarnings: _printed[PantryLabelField.claims]!.text,
+          )),
+        );
+        if (!mounted || reviewed == null) return;
+        for (final entry in reviewed.entries) {
+          _printed[entry.key]!.text = entry.value;
+        }
+        setState(() => _labelMessage = 'Reviewed ingredients added to the draft. Save the item to keep them.');
+        return;
+      }
       final capture = await PantryLabelScanner.capture(
         alignNutrition: panel == PantryPackagePanel.nutrition,
       );
