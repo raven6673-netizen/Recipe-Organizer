@@ -26,7 +26,7 @@ const fixture = '''
 </table>
 <div class="nutrition-table-ingredients"><p><strong>Ingredients</strong><br>
 Water, vegetables, contains less than 2% of: rice flour, salt.
-CONTAINS: SOY.</p></div>
+CONTAINS: SOY, WHEAT.</p></div>
 </div>
 ''';
 
@@ -43,7 +43,7 @@ void main() {
     expect(draft.fields[PantryLabelField.nutrition], contains('Includes 2g Added Sugars 4%'));
     expect(draft.fields[PantryLabelField.ingredients], contains('contains less than 2% of: rice flour, salt.'));
     expect(draft.fields[PantryLabelField.ingredients], isNot(contains('CONTAINS: SOY')));
-    expect(draft.fields[PantryLabelField.claims], 'CONTAINS: SOY.');
+    expect(draft.fields[PantryLabelField.claims], 'CONTAINS: SOY, WHEAT.');
     expect(() => PantryManufacturerImport.parse(uri, fixture.replaceFirst(link,
         'https://www.campbells.com/products/kids-soup/other/')), throwsFormatException);
     expect(() => PantryManufacturerImport.parse(uri, '$fixture<a class="varient-card">16 oz</a>'),
@@ -82,6 +82,7 @@ void main() {
     }
     await tap('Nutrition Facts');
     expect(opens, isEmpty);
+    expect(find.text('Manufacturer website flags (check package)'), findsNothing);
     await tap('Import website label');
     expect(opens.single.toString(), link);
     expect(db.load().single.manufacturerLabel, isEmpty);
@@ -92,7 +93,10 @@ void main() {
     final item = db.load().single;
     expect(item.manufacturerLabel[PantryLabelField.nutrition], contains('Sodium 120mg 5%'));
     expect(item.printedLabel[PantryLabelField.ingredients], 'Printed ingredient note.');
+    expect(find.text('Gluten: listed or flagged'), findsOneWidget);
+    expect(find.text('No gluten-free claim recorded'), findsOneWidget);
     await tap('Nutrition Facts');
+    expect(find.text('Manufacturer website flags (check package)'), findsWidgets);
     expect(find.text('Ingredients from manufacturer website'), findsOneWidget);
     expect(find.text('Printed ingredient note.'), findsOneWidget);
   });

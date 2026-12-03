@@ -132,6 +132,7 @@ class _PantryState extends State<Pantry> {
 
   Future<void> _showPackageFacts(PantryItem item) async {
     final label = item.printedLabel;
+    final watched = DietaryScope.selection(context);
     final page = PantryManufacturerSource.productPage(item.manufacturerUrl);
 
     final action = await showDialog<_FactsAction>(
@@ -153,7 +154,7 @@ class _PantryState extends State<Pantry> {
                 icon: const Icon(Icons.open_in_new),
                 label: Text('Open manufacturer product page (${page.host})'),
               ),
-              const Text('Check the website against the exact package. Web details do not change the allergen flags below.'),
+              const Text('Check website information against the exact package.'),
             ],
             TextButton(
               onPressed: () => Navigator.pop(context, _FactsAction.editLink),
@@ -176,14 +177,15 @@ class _PantryState extends State<Pantry> {
                 Text('Warnings from manufacturer website', style: Theme.of(context).textTheme.titleSmall),
                 SelectableText(warnings),
               ],
+              _ManufacturerWarnings(item: item, watched: watched),
             ],
             const SizedBox(height: 12),
             Text('Allergens & sensitivities', style: Theme.of(context).textTheme.titleMedium),
-            if (DietaryScope.selection(context).isEmpty)
+            if (watched.isEmpty)
               const Text('No household watch selections.')
             else
-              DietaryBadges(checks: _packageChecks(context, label)),
-            const Text('Based on saved label text only. Recheck the current package before relying on it.'),
+              DietaryBadges(checks: _labelChecks(watched, label)),
+            const Text('Based on saved package text only. Recheck the current package before relying on it.'),
             for (final field in [PantryLabelField.ingredients, PantryLabelField.claims])
               if (label[field]?.isNotEmpty == true) ...[
                 const SizedBox(height: 8),
@@ -233,6 +235,7 @@ class _PantryState extends State<Pantry> {
       ]);
     }
     final now = DateTime.now();
+    final watched = DietaryScope.selection(context);
     final visible = _items.where((item) {
       if (!item.matches(_query)) return false;
       return switch (_filter) {
@@ -285,7 +288,8 @@ class _PantryState extends State<Pantry> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              DietaryBadges(checks: _packageChecks(context, item.printedLabel)),
+              DietaryBadges(checks: _labelChecks(watched, item.printedLabel)),
+              _ManufacturerWarnings(item: item, watched: watched),
               TextButton.icon(
                 onPressed: _removing ? null : () => _showPackageFacts(item),
                 icon: const Icon(Icons.fact_check_outlined),
@@ -298,10 +302,10 @@ class _PantryState extends State<Pantry> {
   }
 }
 
-Iterable<DietaryCheck> _packageChecks(
-  BuildContext context, Map<PantryLabelField, String> label,
+Iterable<DietaryCheck> _labelChecks(
+  Set<DietaryWatch> watched, Map<PantryLabelField, String> label,
 ) => [
-  for (final watch in DietaryScope.selection(context))
+  for (final watch in watched)
     DietaryCheck.fromLabel(
       watch,
       claims: label[PantryLabelField.claims] ?? '',
@@ -309,6 +313,43 @@ Iterable<DietaryCheck> _packageChecks(
       nutrition: label[PantryLabelField.nutrition] ?? '',
     ),
 ];
+
+// Website warnings are supplementary; they never clear a package warning
+// or supply a free-from badge.
+class _ManufacturerWarnings extends StatelessWidget {
+  const _ManufacturerWarnings({required this.item, required this.watched});
+
+  final PantryItem item;
+  final Set<DietaryWatch> watched;
+
+  @override
+  Widget build(BuildContext context) {
+    if (item.manufacturerLabel.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final warnings = _labelChecks(watched, item.manufacturerLabel)
+        .where((check) => switch (check.status) {
+          DietaryStatus.ingredient ||
+          DietaryStatus.conflict ||
+          DietaryStatus.advisory => true,
+          _ => false,
+        })
+        .toList();
+    if (warnings.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Manufacturer website flags (check package)'),
+          DietaryBadges(checks: warnings),
+        ],
+      ),
+    );
+  }
+}
 
 class _PantryEditor extends StatefulWidget {
   const _PantryEditor({required this.item, this.barcode, this.openManufacturer = false});

@@ -2,6 +2,11 @@ import 'package:flutter/material.dart';
 
 import 'dietary_watch.dart';
 
+({Color fill, Color ink}) _freeColors(Brightness brightness) =>
+    brightness == Brightness.dark
+    ? (fill: const Color(0xFF123A24), ink: const Color(0xFFA7EDB9))
+    : (fill: const Color(0xFFDEF5E3), ink: const Color(0xFF1E6237));
+
 /// Original circular line-art symbols. Text next to the symbol carries status;
 /// neither color nor the artwork alone is needed to understand the badge.
 class DietarySymbol extends StatelessWidget {
@@ -13,7 +18,7 @@ class DietarySymbol extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final color = switch (status) {
-      DietaryStatus.printedFree => colors.primary,
+      DietaryStatus.printedFree => _freeColors(colors.brightness).ink,
       DietaryStatus.conflict || DietaryStatus.ingredient => colors.error,
       DietaryStatus.advisory => colors.tertiary,
       _ => colors.onSurfaceVariant,
@@ -32,32 +37,54 @@ class DietaryBadges extends StatelessWidget {
   final Iterable<DietaryCheck> checks;
 
   @override
-  Widget build(BuildContext context) => Wrap(
-    spacing: 8,
-    runSpacing: 6,
-    children: [
-      for (final check in checks)
-        DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border.all(
-              color: Theme.of(context).colorScheme.outlineVariant,
-            ),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DietarySymbol(category: check.category, status: check.status),
-                const SizedBox(width: 5),
-                Flexible(child: Text(check.message)),
-              ],
-            ),
-          ),
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      children: [
+        for (final check in checks) _badge(check, colors),
+      ],
+    );
+  }
+
+  Widget _badge(DietaryCheck check, ColorScheme colors) {
+    final danger = switch (check.status) {
+      DietaryStatus.ingredient || DietaryStatus.conflict => true,
+      _ => false,
+    };
+    final free = check.status == DietaryStatus.printedFree;
+    final green = _freeColors(colors.brightness);
+    final fill = danger ? colors.errorContainer : free ? green.fill : null;
+    final ink = danger ? colors.onErrorContainer : free ? green.ink : null;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: fill,
+        border: Border.all(
+          color: danger ? colors.error : free ? green.ink : colors.outlineVariant,
         ),
-    ],
-  );
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DietarySymbol(category: check.category, status: check.status),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                check.message,
+                style: ink == null
+                    ? null
+                    : TextStyle(color: ink, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _SymbolPainter extends CustomPainter {
