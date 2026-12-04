@@ -240,7 +240,7 @@ void main() {
     expect(find.byType(DietarySetupPage), findsNothing);
 
     await navigate('Pantry');
-    expect(find.text('Sesame: warning flagged'), findsOneWidget);
+    expect(find.byTooltip('Sesame: warning flagged · Package'), findsOneWidget);
     await tester.tap(find.byTooltip('Allergen preferences'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(

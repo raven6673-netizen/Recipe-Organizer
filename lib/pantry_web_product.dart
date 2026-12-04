@@ -54,9 +54,10 @@ PantryWebProduct parsePantryWebProduct(String document,
     final key = (_clean(product['name']).toLowerCase(), codeOf(product));
     unique.putIfAbsent(key, () => product);
   }
-  if (unique.length > 1)
+  if (unique.length > 1) {
     throw const FormatException(
         'This page lists multiple products. Choose an exact product page.');
+  }
   final product = unique.isEmpty ? <String, dynamic>{} : unique.values.single;
   final code = codeOf(product);
   if (expected != null &&
@@ -67,8 +68,9 @@ PantryWebProduct parsePantryWebProduct(String document,
 
   final title =
       _clean(product['name'] ?? page.querySelector('h1')?.text, limit: 120);
-  if (title.isEmpty)
+  if (title.isEmpty) {
     throw const FormatException('No product name found on the page.');
+  }
   final properties = <String, String>{};
   if (product['additionalProperty'] case final List values) {
     for (final value in values.take(60).whereType<Map<String, dynamic>>()) {
@@ -190,7 +192,9 @@ String _section(Document page, Set<String> names) {
   for (final heading in page.querySelectorAll('h2,h3,h4,h5,h6').take(180)) {
     if (!names.contains(_clean(heading.text, limit: 80)
         .toLowerCase()
-        .replaceFirst(RegExp(r':$'), ''))) continue;
+        .replaceFirst(RegExp(r':$'), ''))) {
+      continue;
+    }
     final lines = <String>[];
     for (var next = heading.nextElementSibling;
         next != null && lines.length < 8;

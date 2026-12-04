@@ -130,7 +130,7 @@ void main() {
       await tester.pumpAndSettle();
     }
     await tap(find.text('Nutrition Facts').first);
-    expect(find.textContaining('Link saved for reference only'), findsOneWidget);
+    expect(find.text('Check website information against the exact package.'), findsOneWidget);
     expect(find.text('Parent company: PepsiCo'), findsOneWidget);
     expect(find.text('Import website label'), findsNothing);
     await tap(find.text('Close'));

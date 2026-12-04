@@ -150,7 +150,9 @@ class PantryManufacturerImport {
         final mime = response.headers.contentType?.mimeType;
         if (response.statusCode != HttpStatus.ok ||
             !{'text/html','application/xhtml+xml'}.contains(mime) ||
-            response.contentLength > _limit) break;
+            response.contentLength > _limit) {
+          break;
+        }
         final bytes = <int>[];
         await for (final part in response.timeout(timeout)) {
           if (bytes.length + part.length > _limit) {

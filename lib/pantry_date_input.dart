@@ -69,8 +69,9 @@ class _PantryDateInputState extends State<PantryDateInput> {
   }
 
   void _submit() {
-    if (_form.currentState!.validate())
+    if (_form.currentState!.validate()) {
       Navigator.pop(context, PantryDateFormatter.dateKey(_date.text));
+    }
   }
 
   @override

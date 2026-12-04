@@ -1064,8 +1064,10 @@ class _PantryEditorState extends State<_PantryEditor> {
         _catalogMessage = 'Website details added to the draft. Save to add them to the Home review list.';
       });
     } catch (error) {
-      if (mounted) setState(() => _catalogMessage = error is FormatException
-          ? error.message : 'Could not import this page. Try another product page or scan the label.');
+      if (mounted) {
+        setState(() => _catalogMessage = error is FormatException
+            ? error.message : 'Could not import this page. Try another product page or scan the label.');
+      }
     } finally {
       if (mounted) setState(() => _lookingUp = false);
     }

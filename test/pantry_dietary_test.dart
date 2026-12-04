@@ -60,8 +60,8 @@ void main() {
       body: SingleChildScrollView(child: Pantry()),
     )));
     await tester.pumpAndSettle();
-    expect(find.text('Label says gluten-free'), findsOneWidget);
-    expect(find.text('No dairy-free claim recorded'), findsOneWidget);
+    expect(find.byTooltip('Gluten-free claim · Package'), findsOneWidget);
+    expect(find.text('No dairy-free claim recorded'), findsNothing);
     await tester.tap(find.text('Nutrition Facts'));
     await tester.pumpAndSettle();
     expect(find.text('Serving size 40 g'), findsOneWidget);

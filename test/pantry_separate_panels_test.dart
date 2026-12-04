@@ -132,7 +132,7 @@ void main() {
       expect(db.load().single.printedLabel, isEmpty);
       await tap('Save item');
       expect(db.load().single.printedLabel[PantryLabelField.claims], example.claim);
-      expect(find.text('Label says gluten-free'), findsOneWidget);
+      expect(find.byTooltip('Gluten-free claim · Package'), findsOneWidget);
     }, variant: const TargetPlatformVariant({TargetPlatform.android}));
   }
 
@@ -182,8 +182,8 @@ void main() {
     final saved = db.load().single.printedLabel;
     expect(saved[PantryLabelField.ingredients], 'dill, chives,\nparsley, tarragon.');
     expect(saved[PantryLabelField.claims], 'May contain milk.\n\nGluten Free');
-    expect(find.text('Label says gluten-free'), findsOneWidget);
-    expect(find.text('Dairy / milk: warning flagged'), findsOneWidget);
+    expect(find.byTooltip('Gluten-free claim · Package'), findsOneWidget);
+    expect(find.byTooltip('Dairy / milk: warning flagged · Package'), findsOneWidget);
     await tap('Nutrition Facts');
     expect(find.text('Ingredients as printed'), findsOneWidget);
   }, variant: const TargetPlatformVariant({TargetPlatform.android}));
