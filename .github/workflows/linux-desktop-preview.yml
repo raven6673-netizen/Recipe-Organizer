@@ -1,13 +1,13 @@
 name: Linux desktop preview
 on:
   push:
-    branches: [feature/linux-desktop-preview]
+    branches: [feature/saved-recipe-webpage-import]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   linux:
-    if: github.ref == 'refs/heads/feature/linux-desktop-preview'
+    if: github.ref == 'refs/heads/feature/saved-recipe-webpage-import'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4

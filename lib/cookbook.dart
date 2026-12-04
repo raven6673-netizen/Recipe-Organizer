@@ -891,23 +891,38 @@ class _RecipeEditorState extends State<RecipeEditor> {
   Future<void> importWebsite() async {
     if (importingWebsite || recognizing || acquiringScans) return;
     var link = '';
-    final ask = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+    final mode = await showDialog<String>(context: context, builder: (context) => AlertDialog(
       title: const Text('Import from website'),
-      content: TextField(
-        keyboardType: TextInputType.url,
-        autofocus: true,
-        decoration: const InputDecoration(labelText: 'Public HTTPS recipe link'),
-        onChanged: (value) => link = value,
-      ),
+      scrollable: true,
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(
+          keyboardType: TextInputType.url,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Public HTTPS recipe link'),
+          onChanged: (value) => link = value,
+        ),
+        const Text('If the page opens only in your browser, save it as an HTML file and open that file here.'),
+      ]),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Fetch recipe')),
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(context, 'html'), child: const Text('Open saved HTML')),
+        FilledButton(onPressed: () => Navigator.pop(context, 'link'), child: const Text('Fetch recipe')),
       ],
     ));
-    if (!mounted || ask != true) return;
+    if (!mounted || mode == null) return;
     setState(() => importingWebsite = true);
     try {
-      final draft = await WebsiteRecipeImport.fetch(link);
+      final WebsiteRecipeDraft draft;
+      if (mode == 'html') {
+        final file = await openFile(acceptedTypeGroups: [const XTypeGroup(
+          label: 'Saved recipe webpage', extensions: ['html', 'htm'],
+          mimeTypes: ['text/html'],
+        )]);
+        if (file == null || !mounted) return;
+        draft = await WebsiteRecipeImport.openSavedHtml(file.openRead());
+      } else {
+        draft = await WebsiteRecipeImport.fetch(link);
+      }
       final prepared = RecipeTextDraft.decodeSource(utf8.encode(draft.reviewText));
       if (!mounted) return;
       final accepted = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
@@ -931,8 +946,10 @@ class _RecipeEditorState extends State<RecipeEditor> {
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Could not reach this website. Check the connection or import the recipe as text.'),
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(mode == 'html'
+              ? 'Could not read the saved page. Save it again as HTML or use Import text file.'
+              : 'Could not reach this website. Try Open saved HTML or Import text file.'),
         ));
       }
     } finally {

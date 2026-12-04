@@ -8,10 +8,10 @@ class WebsiteRecipeDraft {
   const WebsiteRecipeDraft(this.title, this.ingredients, this.steps, this.source);
   final String title;
   final List<String> ingredients, steps;
-  final Uri source;
+  final Uri? source;
 
   String get reviewText =>
-      '$title\nSource: $source\n\nIngredients\n${ingredients.join('\n')}\n\nInstructions\n${steps.join('\n')}';
+      '$title${source == null ? '' : '\nSource: $source'}\n\nIngredients\n${ingredients.join('\n')}\n\nInstructions\n${steps.join('\n')}';
 }
 
 class WebsiteRecipeImport {
@@ -99,7 +99,8 @@ class WebsiteRecipeImport {
         continue;
       }
       if (response.statusCode != HttpStatus.ok) {
-        throw const FormatException('This site did not return a public recipe page. Try importing text instead.');
+        throw FormatException('The website returned HTTP ${response.statusCode}. '
+            'If it opens in your browser, save it as HTML and choose Open saved HTML.');
       }
       final type = response.headers.contentType;
       if (type != null && !['text/html', 'application/xhtml+xml'].contains(type.mimeType)) {
@@ -125,12 +126,35 @@ class WebsiteRecipeImport {
     throw const FormatException('Invalid recipe URL.');
   }
 
-  static WebsiteRecipeDraft parse(String document, Uri source) {
+  static Future<WebsiteRecipeDraft> openSavedHtml(Stream<List<int>> bytes) async {
+    final body = BytesBuilder(copy: false);
+    await for (final chunk in bytes) {
+      if (body.length + chunk.length > maxBytes) {
+        throw const FormatException('Choose a saved HTML page under 3 MB.');
+      }
+      body.add(chunk);
+    }
+    final text = utf8.decode(body.takeBytes(), allowMalformed: true);
+    return parse(text, null);
+  }
+
+  static WebsiteRecipeDraft parse(String document, Uri? source) {
     if (document.length > maxBytes) {
       throw const FormatException('This webpage is too large to import.');
     }
     final page = html.parse(document);
-    final safeSource = Uri.parse(source.toString().split(RegExp(r'[?#]')).first);
+    // Local HTML is parsed as data only. A canonical URL is attribution,
+    // never a destination to fetch or a reference to any local file.
+    final canonical = page.querySelector('link[rel="canonical"]')?.attributes['href'];
+    Uri? safeSource;
+    try {
+      final value = source ?? (canonical == null ? null : validateUrl(canonical));
+      if (value != null) {
+        safeSource = Uri.parse(value.toString().split(RegExp(r'[?#]')).first);
+      }
+    } on FormatException {
+      // A missing or invalid canonical URL does not block a local import.
+    }
     for (final node in page.querySelectorAll('script[type="application/ld+json"]').take(40)) {
       final script = node.text;
       if (script.length > 1024 * 1024) continue;

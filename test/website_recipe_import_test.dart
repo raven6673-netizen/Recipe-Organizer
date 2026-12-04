@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +21,29 @@ void main() {
     expect(draft.ingredients, ['1 ½ cups flour', '½ tsp salt']);
     expect(draft.steps, ['Mix the ingredients.', 'Bake at 350°F for 12 minutes.']);
     expect(draft.source.toString(), 'https://recipes.example/bread');
+  });
+
+  test('reads saved website HTML offline and does not use local paths as sources', () async {
+    const page = '''
+<link rel="canonical" href="https://recipes.example/fish/?private=123">
+<script type="application/ld+json">
+{"@graph":[{"@type":"Recipe","name":"Sample fish",
+"recipeIngredient":["2 fillets"],"recipeInstructions":[{"@type":"HowToStep","text":"Cook the fish."}]}]}
+</script>
+<img src="https://images.example/do-not-fetch.png">''';
+    final draft = await WebsiteRecipeImport.openSavedHtml(Stream.value(utf8.encode(page)));
+    expect(draft.title, 'Sample fish');
+    expect(draft.ingredients, ['2 fillets']);
+    expect(draft.steps, ['Cook the fish.']);
+    expect(draft.source.toString(), 'https://recipes.example/fish/');
+    final local = page.replaceFirst('https://recipes.example/fish/?private=123', 'file:///home/private.html');
+    final withoutSource = await WebsiteRecipeImport.openSavedHtml(Stream.value(utf8.encode(local)));
+    expect(withoutSource.source, isNull);
+    expect(withoutSource.reviewText, isNot(contains('private.html')));
+    await expectLater(
+      WebsiteRecipeImport.openSavedHtml(Stream.value(List<int>.filled(WebsiteRecipeImport.maxBytes + 1, 0))),
+      throwsFormatException,
+    );
   });
 
   test('rejects missing ingredients rather than inventing a recipe', () {
