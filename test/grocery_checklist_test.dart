@@ -162,6 +162,44 @@ void main() {
     expect(after.extras.single.checked, isTrue);
   });
 
+  testWidgets('searches labels across both groups and combines with hiding checked groceries', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(420, 1000);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final db = cookbook()..put(soup.toJson());
+    final meals = MealPlanStore(database: db);
+    final list = GroceryChecklistStore(meals);
+    await meals.assign(monday, MealSlot.dinner, soup.id);
+    await list.addManual(monday, 'Canned black beans');
+    final initial = await list.load(monday);
+    await list.mark(monday, initial.lines.first.key, true);
+    await tester.pumpWidget(MaterialApp(home: GroceryChecklistPage(monday: monday, store: list)));
+    await tester.pumpAndSettle();
+
+    final search = find.byType(TextField);
+    await tester.enterText(search, '  BEANS  ');
+    await tester.pumpAndSettle();
+    expect(find.text('1 cup beans'), findsOneWidget);
+    expect(find.text('Canned black beans'), findsOneWidget);
+    expect(find.text('Salt to taste'), findsNothing);
+    await tester.tap(find.text('Hide checked items'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 cup beans'), findsNothing);
+    expect(find.text('Canned black beans'), findsOneWidget);
+    await tester.enterText(search, 'CANNED   beans');
+    await tester.pumpAndSettle();
+    expect(find.text('Canned black beans'), findsOneWidget);
+    await tester.enterText(search, 'cup beans');
+    await tester.pumpAndSettle();
+    expect(find.text('No unchecked groceries match.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Clear grocery search'));
+    await tester.pumpAndSettle();
+    expect(find.text('Salt to taste'), findsOneWidget);
+    expect(find.text('1 cup beans'), findsNothing);
+    expect((await list.load(monday)).lines.first.checked, isTrue);
+  });
+
   testWidgets('opens the viewed week from Planner and remembers checkmarks on reopen', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(560, 1000);

@@ -15,6 +15,14 @@ class GroceryChecklistPage extends StatefulWidget {
 class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
   late Future<GroceryWeek> _items = widget.store.load(widget.monday);
   bool _busy = false, _hideChecked = false;
+  final _search = TextEditingController();
+  static final _whitespace = RegExp(r'\s+');
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   void _reload() => setState(() => _items = widget.store.load(widget.monday));
 
@@ -108,8 +116,12 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
           final count = lines.length + extras.length;
           final checked = lines.where((item) => item.checked).length
               + extras.where((item) => item.checked).length;
-          final visibleLines = lines.where((item) => !_hideChecked || !item.checked);
-          final visibleExtras = extras.where((item) => !_hideChecked || !item.checked);
+          final query = _search.text.trim().toLowerCase();
+          final terms = query.isEmpty ? const <String>[] : query.split(_whitespace);
+          bool matches(String label, bool checked) =>
+              (!_hideChecked || !checked) && terms.every(label.toLowerCase().contains);
+          final visibleLines = lines.where((item) => matches(item.text, item.checked));
+          final visibleExtras = extras.where((item) => matches(item.text, item.checked));
           final allHidden = _hideChecked && count > 0 && checked == count;
           return ListView(
             padding: const EdgeInsets.all(20),
@@ -145,6 +157,27 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
                 const Text('Could not read planned ingredients.'),
                 TextButton(onPressed: _reload, child: const Text('Retry')),
               ] else if (result != null) ...[
+                if (count > 0 || _search.text.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _search,
+                    textInputAction: TextInputAction.search,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: 'Find groceries',
+                      prefixIcon: const Icon(Icons.search),
+                      helperText: terms.isEmpty ? null : 'Copy still includes all unchecked items.',
+                      suffixIcon: _search.text.isEmpty ? null : IconButton(
+                        tooltip: 'Clear grocery search',
+                        icon: const Icon(Icons.close),
+                        onPressed: () {
+                          _search.clear();
+                          setState(() {});
+                        },
+                      ),
+                    ),
+                  ),
+                ],
                 if (count > 0) ...[
                   const SizedBox(height: 12),
                   Align(
@@ -159,7 +192,12 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
                     liveRegion: true,
                     child: Text('$checked of $count checked'),
                   ),
-                  if (allHidden)
+                  if (terms.isNotEmpty && visibleLines.isEmpty && visibleExtras.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Text(_hideChecked ? 'No unchecked groceries match.' : 'No groceries match.'),
+                    )
+                  else if (allHidden)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 12),
                       child: Text('All listed groceries are checked. Turn off the filter to see them.'),
