@@ -8,6 +8,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'pantry_barcode_research_dialog.dart';
 import 'pantry_catalog.dart';
 import 'pantry_database.dart';
+import 'pantry_date_scan.dart';
 import 'dietary_preferences.dart';
 import 'dietary_symbols.dart';
 import 'dietary_watch.dart';
@@ -501,7 +502,7 @@ class _PantryEditorState extends State<_PantryEditor> {
   };
   late String? _expiry = widget.item?.expiry;
   var _saving = false, _lookingUp = false;
-  String? _error, _catalogMessage, _lastLookupKey, _labelMessage;
+  String? _error, _catalogMessage, _lastLookupKey, _labelMessage, _dateMessage;
   var _readingLabel = false;
   late String _manufacturerUrl = widget.item?.manufacturerUrl ?? '';
   late PantryProductIdentity _manufacturerIdentity = PantryManufacturerSource.identity(
@@ -575,7 +576,43 @@ class _PantryEditorState extends State<_PantryEditor> {
     final date = await showDatePicker(context: context,
         initialDate: DateTime.tryParse(_expiry ?? '') ?? current,
         firstDate: DateTime(1900), lastDate: DateTime(2200, 12, 31));
-    if (mounted && date != null) setState(() => _expiry = PantryItem.dateKey(date));
+    if (mounted && date != null) {
+      setState(() {
+        _expiry = PantryItem.dateKey(date);
+        _dateMessage = null;
+      });
+    }
+  }
+
+  Future<void> _scanDate() async {
+    if (_saving || _lookingUp || _readingLabel) return;
+    setState(() {
+      _readingLabel = true;
+      _dateMessage = null;
+    });
+    try {
+      final capture = await PantryLabelScanner.capture();
+      if (!mounted || capture == null) return;
+      final result = await showDialog<PantryDateReviewResult>(
+        context: context,
+        builder: (_) => PantryDateReview(recognized: capture.text, currentDate: _expiry),
+      );
+      if (!mounted || result == null) return;
+      if (result.manual) {
+        await _date();
+      } else if (result.date != null) {
+        setState(() {
+          _expiry = result.date;
+          _dateMessage = 'Date added to the draft. Save the item to keep it.';
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _dateMessage = 'Couldn’t scan the date. Try a closer photo or pick it manually.');
+      }
+    } finally {
+      if (mounted) setState(() => _readingLabel = false);
+    }
   }
 
   Future<void> _scanPrintedLabel({bool fromGallery = false}) async {
@@ -792,6 +829,29 @@ class _PantryEditorState extends State<_PantryEditor> {
           decoration: const InputDecoration(labelText: 'Unit', hintText: 'e.g. oz, jars')),
         TextFormField(controller: _location, enabled: !_saving, maxLength: 80,
           decoration: const InputDecoration(labelText: 'Storage location', hintText: 'e.g. fridge')),
+        Wrap(
+          spacing: 8,
+          children: [
+            TextButton(onPressed: _saving || _readingLabel ? null : _date,
+              child: Text(_expiry ?? 'Add expiry date')),
+            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+              OutlinedButton.icon(
+                onPressed: _saving || _readingLabel || _lookingUp ? null : _scanDate,
+                icon: const Icon(Icons.document_scanner_outlined),
+                label: const Text('Scan date'),
+              ),
+            if (_expiry != null)
+              TextButton(
+                onPressed: _saving || _readingLabel ? null : () => setState(() {
+                  _expiry = null;
+                  _dateMessage = null;
+                }),
+                child: const Text('Clear date'),
+              ),
+          ],
+        ),
+        if (_dateMessage != null)
+          Semantics(liveRegion: true, child: Text(_dateMessage!)),
         TextFormField(controller: _brand, enabled: !_saving, maxLength: 80,
           decoration: const InputDecoration(labelText: 'Brand (optional)')),
         TextFormField(
@@ -837,11 +897,7 @@ class _PantryEditorState extends State<_PantryEditor> {
             ],
           ],
         ),
-        Wrap(children: [
-          TextButton(onPressed: _saving ? null : _date, child: Text(_expiry ?? 'Add expiry date')),
-          if (_expiry != null)
-            TextButton(onPressed: _saving ? null : () => setState(() => _expiry = null), child: const Text('Clear date')),
-        ]),
+
         if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
       ]),
     )),
