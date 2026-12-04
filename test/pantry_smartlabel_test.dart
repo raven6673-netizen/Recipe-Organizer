@@ -98,7 +98,7 @@ void main() {
     )?.parent, 'The Campbell’s Company');
   });
 
-  testWidgets('retail link explains missing import; SmartLabel imports separately', (
+  testWidgets('retail sources are offered and supported SmartLabel data saves separately', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -132,7 +132,7 @@ void main() {
     await tap(find.text('Nutrition Facts').first);
     expect(find.text('Check website information against the exact package.'), findsOneWidget);
     expect(find.text('Parent company: PepsiCo'), findsOneWidget);
-    expect(find.text('Import website label'), findsNothing);
+    expect(find.text('Import website label'), findsOneWidget);
     await tap(find.text('Close'));
     await tap(find.text('Nutrition Facts').last);
     await tap(find.text('Import website label'));
