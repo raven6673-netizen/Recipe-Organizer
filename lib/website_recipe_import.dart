@@ -205,7 +205,7 @@ class WebsiteRecipeImport {
 
   static String _clean(Object? input) {
     if (input is! String || input.length > 100000) return '';
-    final body = html.parse(input.replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')).body;
+    final body = html.parse(input.replaceAll(RegExp(r'<br\s*/?>|</(?:p|div|li|ul|ol|h[1-6])\s*>', caseSensitive: false), ' ')).body;
     if (body == null) return '';
     for (final item in body.querySelectorAll('script,style,template')) {
       item.remove();
@@ -234,7 +234,9 @@ class WebsiteRecipeImport {
       if (children != null) {
         yield* _instructions(children, depth + 1);
       } else {
-        yield* _instructions(data['text'] ?? data['name'], depth + 1);
+        // Formatting inside one authored step is not a step boundary.
+        final step = _clean(data['text'] ?? data['name']);
+        if (step.isNotEmpty) yield step;
       }
     }
   }

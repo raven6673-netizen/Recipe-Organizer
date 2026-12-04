@@ -20,6 +20,43 @@ RecipeDatabase memoryCookbook() {
 }
 
 void main() {
+  testWidgets('numbered text stays whole from import to Cooking Mode', (tester) async {
+    final draft = RecipeTextDraft.parse('''
+Ingredients
+2 onions, thinly sliced
+Instructions
+For the Pasta:
+1. Boil the pasta.
+2. Reserve
+½ cup of water, then drain.
+For the Sauce:
+1. Stir well.
+Notes
+Try a different brand.
+''');
+    expect(draft.ingredients, ['2 onions, thinly sliced']);
+    expect(draft.steps, [
+      'For the Pasta: Boil the pasta.',
+      'Reserve ½ cup of water, then drain.',
+      'For the Sauce: Stir well.',
+    ]);
+    await tester.pumpWidget(MaterialApp(home: RecipeCardPage(
+      recipe: Recipe(id: 'imported', title: 'Sample pasta',
+        ingredients: draft.ingredients, steps: draft.steps),
+    )));
+    await tester.pumpAndSettle();
+    final start = find.text('Start cooking');
+    await tester.ensureVisible(start);
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(find.text('Step 1 of 3'), findsOneWidget);
+    await tester.tap(find.text('Next step'));
+    await tester.pumpAndSettle();
+    expect(find.text('Step 2 of 3'), findsOneWidget);
+    expect(find.text('Reserve ½ cup of water, then drain.'), findsOneWidget);
+    expect(find.text('Try a different brand.'), findsNothing);
+  });
+
   final monday = DateTime.utc(2027, 1, 4);
 
   test('opens only an active recipe from the selected cookbook', () async {

@@ -89,7 +89,52 @@ class RecipeTextDraft {
     final candidate = explicitTitle ?? firstLine;
     final useTitle = (ingredients.isNotEmpty || steps.isNotEmpty) && candidate != null &&
         _plausibleTitle(candidate);
-    return RecipeTextDraft(ingredients, steps, title: useTitle ? candidate : null);
+    return RecipeTextDraft(
+      ingredients, _joinNumberedSteps(steps), title: useTitle ? candidate : null,
+    );
+  }
+
+  static List<String> _joinNumberedSteps(List<String> lines) {
+    final number = RegExp(r'^(?:step\s+)?(\d{1,3})[.)]\s+(\S.*)$', caseSensitive: false);
+    final section = RegExp(r'^(?:(?:for|to)\s+\S.*|storage|reheating):$', caseSensitive: false);
+    final numbers = lines.map((line) => number.firstMatch(line)?.group(1)).whereType<String>().toList();
+    // Don't reinterpret manually entered or unnumbered recipe text. Require
+    // an actual numbered sequence, not a single line starting with a number.
+    if (numbers.length < 2 || numbers[0] != '1' || numbers[1] != '2') return lines;
+    final steps = <String>[];
+    String? heading;
+    StringBuffer? step;
+    void flush() {
+      final current = step;
+      if (current != null) steps.add(current.toString());
+      step = null;
+    }
+
+    for (final line in lines) {
+      final match = number.firstMatch(line);
+      if (section.hasMatch(line)) {
+        flush();
+        heading = line;
+      } else if (match != null) {
+        flush();
+        final label = heading;
+        step = StringBuffer();
+        if (label != null) step!.write('$label ');
+        step!.write(match.group(2));
+        heading = null;
+      } else if (step != null) {
+        step!.write(' $line');
+      } else {
+        // Unclear whether this is a heading or an unnumbered instruction.
+        // Keep the text for review rather than discarding it.
+        if (heading != null) steps.add(heading);
+        heading = null;
+        steps.add(line);
+      }
+    }
+    flush();
+    if (heading != null) steps.add(heading);
+    return steps;
   }
 
   static bool _plausibleTitle(String line) {
@@ -888,11 +933,11 @@ class _RecipeEditorState extends State<RecipeEditor> {
     if (mounted && useTranscriptionFile) await importTextFile();
   }
   bool importingWebsite = false;
-  Future<void> importWebsite() async {
+  Future<void> importWebsite({bool instructionsOnly = false}) async {
     if (importingWebsite || recognizing || acquiringScans) return;
     var link = '';
     final mode = await showDialog<String>(context: context, builder: (context) => AlertDialog(
-      title: const Text('Import from website'),
+      title: Text(instructionsOnly ? 'Replace instructions from website' : 'Import from website'),
       scrollable: true,
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(
@@ -929,17 +974,23 @@ class _RecipeEditorState extends State<RecipeEditor> {
       final accepted = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
         title: const Text('Review website recipe'),
         content: SingleChildScrollView(child: SelectableText(
-          '$prepared\n\nUse this to replace the unsaved source text, ingredients, and instructions? The recipe is not saved until you select Save recipe.',
+          instructionsOnly
+              ? '${draft.title}\n\n${draft.steps.length} instructions:\n\n'
+                '${[for (final (index, step) in draft.steps.indexed) '${index + 1}. $step'].join('\n\n')}'
+                '\n\nOnly the instructions will change. Review them, then select Save recipe to keep the changes.'
+              : '$prepared\n\nUse this to replace the unsaved source text, ingredients, and instructions? The recipe is not saved until you select Save recipe.',
         )),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Use recipe')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(instructionsOnly ? 'Use instructions' : 'Use recipe')),
         ],
       ));
       if (!mounted || accepted != true) return;
-      source.text = prepared;
-      if (title.text.trim().isEmpty) title.text = draft.title;
-      ingredients.text = draft.ingredients.join('\n');
+      if (!instructionsOnly) {
+        source.text = prepared;
+        if (title.text.trim().isEmpty) title.text = draft.title;
+        ingredients.text = draft.ingredients.join('\n');
+      }
       steps.text = draft.steps.join('\n');
     } on FormatException catch (error) {
       if (mounted) {
@@ -1099,6 +1150,12 @@ class _RecipeEditorState extends State<RecipeEditor> {
         TextButton(onPressed: importingWebsite || recognizing || acquiringScans ? null : importWebsite,
             child: Text(importingWebsite ? 'Fetching recipe…' : 'Import from website')),
       ],
+      if (widget.recipe != null)
+        TextButton(
+          onPressed: importingWebsite || recognizing || acquiringScans ? null :
+              () => importWebsite(instructionsOnly: true),
+          child: const Text('Replace instructions from website'),
+        ),
       if (sourcePdfBase64.isEmpty)
         TextButton(onPressed: attachPdf, child: const Text('Attach original PDF'))
       else ...[

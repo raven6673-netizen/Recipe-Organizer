@@ -5,6 +5,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:recipe_organizer/website_recipe_import.dart';
 
 void main() {
+  test('keeps formatting inside authored steps and ingredients out of them', () {
+    final doc = '<script type="application/ld+json">${jsonEncode({
+      '@type': 'Recipe',
+      'name': 'Sample pasta',
+      'recipeIngredient': ['2 onions, thinly sliced'],
+      'recipeInstructions': [
+        {
+          '@type': 'HowToSection', 'name': 'For the pasta:',
+          'itemListElement': [
+            {'@type': 'HowToStep', 'text': '<p>Boil the pasta.</p><p>Reserve\n½ cup of water.</p>'},
+            {'@type': 'HowToStep', 'text': 'Drain.<br>Set aside.'},
+          ],
+        },
+        {
+          '@type': 'HowToSection', 'name': 'To store:',
+          'itemListElement': [{'@type': 'HowToStep', 'text': 'Refrigerate leftovers.'}],
+        },
+      ],
+    })}</script>';
+    final draft = WebsiteRecipeImport.parse(doc, null);
+    expect(draft.steps, [
+      'Boil the pasta. Reserve ½ cup of water.',
+      'Drain. Set aside.',
+      'Refrigerate leftovers.',
+    ]);
+    expect(draft.ingredients, ['2 onions, thinly sliced']);
+  });
+
   test('imports a JSON-LD graph and nested steps without changing quantities', () {
     const document = '''
 <script type="application/ld+json">{"broken": }</script>
