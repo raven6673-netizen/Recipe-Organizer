@@ -57,7 +57,10 @@ void main() {
       cookbook.close();
       pantry.close();
     });
-    pantry.put(const PantryItem(name: 'eggs', quantity: 4));
+    pantry.put(
+        const PantryItem(name: 'eggs', quantity: 4, location: 'Private shelf'));
+    pantry.put(
+        const PantryItem(name: 'old milk', quantity: 1, expiry: '2020-01-01'));
     for (final recipe in [
       const Recipe(
           id: 'toast',
@@ -85,6 +88,25 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cook from pantry'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Look up recipes with AI'));
+    await tester.pumpAndSettle();
+    final field = find.byType(TextFormField);
+    final prompt = tester.widget<TextFormField>(field).initialValue!;
+    expect(prompt, contains('- eggs'));
+    expect(prompt, isNot(contains('Private shelf')));
+    expect(prompt, isNot(contains('old milk')));
+    expect(find.text('Copy and open ChatGPT'), findsOneWidget);
+    expect(find.text('Copy and open Claude'), findsOneWidget);
+    await tester.enterText(field, '');
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'Copy and open Claude'))
+            .onPressed,
+        isNull);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
     final complete = find.text('Scrambled eggs');
     final partial = find.text('Egg toast');
     expect(tester.getTopLeft(complete).dy,
@@ -101,6 +123,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Recipe card'), findsOneWidget);
     expect(find.text('Egg toast'), findsOneWidget);
-    expect(pantry.load().single.quantity, 4);
+    expect(
+        pantry.load().singleWhere((item) => item.name == 'eggs').quantity, 4);
   });
 }

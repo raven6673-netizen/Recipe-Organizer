@@ -12,18 +12,18 @@ class PantryRecipeMatcher {
   PantryRecipeMatcher(Iterable<PantryItem> pantry, DateTime today) {
     for (final item in pantry) {
       final name = _name(item.name);
-      if (name.isEmpty ||
-          !item.quantity.isFinite ||
-          item.quantity <= 0 ||
-          item.expiryOn(today) == PantryExpiry.past) {
-        continue;
-      }
+      if (name.isEmpty || !isOnHand(item, today)) continue;
       final unit = _unit(item.unit);
       final stock = _stock.putIfAbsent(name, () => {});
       stock.update(unit.group, (value) => value + item.quantity * unit.factor,
           ifAbsent: () => item.quantity * unit.factor);
     }
   }
+
+  static bool isOnHand(PantryItem item, DateTime today) =>
+      item.quantity.isFinite &&
+      item.quantity > 0 &&
+      item.expiryOn(today) != PantryExpiry.past;
 
   final _stock = <String, Map<String, double>>{};
 

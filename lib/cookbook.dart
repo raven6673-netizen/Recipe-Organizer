@@ -19,6 +19,7 @@ import 'ingredient.dart';
 import 'pantry_database.dart';
 import 'pantry_recipe_match.dart';
 import 'recipe_pdf.dart';
+import 'recipe_lookup.dart';
 import 'recipe_pdf_reading_order.dart';
 import 'recipe_pdf_text_layer.dart';
 import 'recipe_scan_review.dart';
@@ -291,12 +292,16 @@ class _CookFromPantryPage extends StatefulWidget {
   State<_CookFromPantryPage> createState() => _CookFromPantryPageState();
 }
 
+typedef _PantrySuggestions = ({List<_PantrySuggestion> matches, String lookupPrompt});
+
 class _CookFromPantryPageState extends State<_CookFromPantryPage> {
   late var _suggestions = _load();
 
-  Future<List<_PantrySuggestion>> _load() async {
+  Future<_PantrySuggestions> _load() async {
     final pantry = await PantryStore.open(householdId: widget.householdId);
-    final matcher = PantryRecipeMatcher(pantry.load(), DateTime.now());
+    final stock = pantry.load();
+    final today = DateTime.now();
+    final matcher = PantryRecipeMatcher(stock, today);
     final results = [
       for (final recipe in widget.recipes())
         _PantrySuggestion(recipe, matcher.match(recipe.ingredients)),
@@ -307,7 +312,13 @@ class _CookFromPantryPageState extends State<_CookFromPantryPage> {
       final missing = a.missing.compareTo(b.missing);
       return missing != 0 ? missing : a.recipe.title.compareTo(b.recipe.title);
     });
-    return results;
+    return (
+      matches: results,
+      lookupPrompt: recipeLookupPrompt([
+        for (final item in stock)
+          if (PantryRecipeMatcher.isOnHand(item, today)) item.name,
+      ]),
+    );
   }
 
   String _statusLabel(PantryIngredientStatus status) => switch (status) {
@@ -321,7 +332,7 @@ class _CookFromPantryPageState extends State<_CookFromPantryPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Cook from pantry')),
     body: SafeArea(
-      child: FutureBuilder<List<_PantrySuggestion>>(
+      child: FutureBuilder<_PantrySuggestions>(
         future: _suggestions,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
@@ -336,19 +347,30 @@ class _CookFromPantryPageState extends State<_CookFromPantryPage> {
               ],
             ));
           }
-          final suggestions = snapshot.data;
-          if (suggestions == null) return const Center(child: CircularProgressIndicator());
-          if (suggestions.isEmpty) {
-            return const Padding(
-              padding: EdgeInsets.all(24),
-              child: Text('No saved recipes match the ingredients in this pantry yet.'),
-            );
-          }
+          final result = snapshot.data;
+          if (result == null) return const Center(child: CircularProgressIndicator());
+          final suggestions = result.matches;
           return ListView.builder(
             padding: const EdgeInsets.all(16),
-            itemCount: suggestions.length,
+            itemCount: suggestions.isEmpty ? 2 : suggestions.length + 1,
             itemBuilder: (context, index) {
-              final match = suggestions[index];
+              if (index == 0) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: OutlinedButton.icon(
+                    onPressed: () => openRecipeLookup(context, result.lookupPrompt),
+                    icon: const Icon(Icons.search),
+                    label: const Text('Look up recipes with AI'),
+                  ),
+                );
+              }
+              if (suggestions.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Text('No saved recipes match the ingredients in this pantry yet.'),
+                );
+              }
+              final match = suggestions[index - 1];
               final watches = DietaryScope.selection(context);
               return Card(child: ExpansionTile(
                 title: Text(match.recipe.title),
