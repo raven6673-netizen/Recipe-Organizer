@@ -1,13 +1,13 @@
 name: Linux desktop preview
 on:
   push:
-    branches: [feature/saved-recipe-webpage-import]
+    branches: [feature/recipe-import-https]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   linux:
-    if: github.ref == 'refs/heads/feature/saved-recipe-webpage-import'
+    if: github.ref == 'refs/heads/feature/recipe-import-https'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -25,6 +25,16 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      - name: Verify HTTPS transport and certificate checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          tls="$(mktemp -d)"
+          trap 'rm -rf "$tls"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=recipe-test.invalid' \
+            -addext 'subjectAltName=DNS:recipe-test.invalid' \
+            -keyout "$tls/key.pem" -out "$tls/cert.pem"
+          dart run tool/check_recipe_https.dart "$tls/cert.pem" "$tls/key.pem"
       - run: flutter build linux --release
       - name: Package a self-contained app directory
         shell: bash

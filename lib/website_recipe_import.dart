@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:html/parser.dart' as html;
 
+import 'recipe_https_connection.dart';
+
 class WebsiteRecipeDraft {
   const WebsiteRecipeDraft(this.title, this.ingredients, this.steps, this.source);
   final String title;
@@ -33,12 +35,12 @@ class WebsiteRecipeImport {
         if (addresses.isEmpty || addresses.any((address) => !isPublic(address))) {
           throw const FormatException('This website does not resolve to a public address.');
         }
-        // Connect to an address we actually checked; HttpClient retains the URL host for TLS.
+        // The Dart connection factory supplies the transport, including TLS.
         final chosen = addresses.firstWhere(
           (address) => address.type == InternetAddressType.IPv4,
           orElse: () => addresses.first,
         );
-        return Socket.startConnect(chosen, checked.port);
+        return startRecipeHttpsConnection(chosen, checked.host, checked.port);
       };
     try {
       return await _load(client, uri).timeout(_fetchTimeout);
