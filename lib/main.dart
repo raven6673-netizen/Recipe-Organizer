@@ -9,6 +9,7 @@ import 'local_recipe_copy_page.dart';
 import 'local_pantry_copy_page.dart';
 import 'recipe_transfer_page.dart';
 import 'pantry_transfer_page.dart';
+import 'meal_planner.dart';
 import 'pantry.dart';
 import 'offline_sync_demo_page.dart';
 
@@ -102,7 +103,7 @@ class _KitchenHomeState extends State<KitchenHome> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(selected == 0 ? "What's cooking?" : labels[selected], style: theme.textTheme.headlineMedium),
           const SizedBox(height: 8),
-          Text(selected == 0 ? 'Good food, good company.' : selected == 1 ? 'Your personal cookbook' : selected == 2 ? 'Track what you have on hand offline.' : selected == 4 ? 'Set up preferences for your household.' : 'This module is not implemented yet.'),
+          Text(selected == 0 ? 'Good food, good company.' : selected == 1 ? 'Your personal cookbook' : selected == 2 ? 'Track what you have on hand offline.' : selected == 4 ? 'Set up preferences for your household.' : 'Plan meals from your cookbook, one week at a time.'),
           const SizedBox(height: 24),
           if (!households.ready) ...[
             if (households.failed) ...[
@@ -111,7 +112,7 @@ class _KitchenHomeState extends State<KitchenHome> {
             ] else
               const Center(child: CircularProgressIndicator()),
           ],
-          if (households.ready && (selected == 1 || selected == 2))
+          if (households.ready && (selected == 1 || selected == 2 || selected == 3))
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: Text('Household: ${households.active.name}'),
@@ -120,6 +121,8 @@ class _KitchenHomeState extends State<KitchenHome> {
             Cookbook(key: ValueKey(id), householdId: id),
           if (households.ready && selected == 2)
             Pantry(key: ValueKey(id), householdId: id),
+          if (households.ready && selected == 3)
+            MealPlanner(key: ValueKey(id), householdId: id),
           if (households.ready && selected == 4) Card(
             child: ListTile(
               leading: const Icon(Icons.group_outlined),
