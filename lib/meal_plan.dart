@@ -39,7 +39,7 @@ class MealPlanStore {
   final int householdId;
   final RecipeDatabase? database;
 
-  Future<RecipeDatabase> _open() async {
+  Future<RecipeDatabase> open() async {
     final result = database ?? await RecipeStore(householdId: householdId).database();
     result.db.execute('''
       CREATE TABLE IF NOT EXISTS meal_plan (
@@ -55,7 +55,7 @@ class MealPlanStore {
 
   Future<MealWeek> week(DateTime day) async {
     final start = mealWeekStart(day);
-    final db = (await _open()).db;
+    final db = (await open()).db;
     final byDay = <(String, MealSlot), PlannedMeal>{};
     for (final row in db.select(r"""
       SELECT m.plan_date, m.slot, m.recipe_id, m.last_known_title,
@@ -86,7 +86,7 @@ class MealPlanStore {
   }
 
   Future<void> assign(DateTime day, MealSlot slot, String recipeId) async {
-    final db = (await _open()).db;
+    final db = (await open()).db;
     final date = _dayKey(day);
     // Verify the active recipe and update the slot atomically in one statement.
     db.execute(r"""
@@ -102,7 +102,7 @@ class MealPlanStore {
   }
 
   Future<void> clear(DateTime day, MealSlot slot) async {
-    final db = (await _open()).db;
+    final db = (await open()).db;
     db.execute('DELETE FROM meal_plan WHERE plan_date=? AND slot=?',
         [_dayKey(day), slot.name]);
   }

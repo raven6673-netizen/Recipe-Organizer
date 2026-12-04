@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'grocery_checklist.dart';
+import 'grocery_checklist_page.dart';
 import 'meal_plan.dart';
 
 class MealPlanner extends StatefulWidget {
@@ -100,6 +102,20 @@ class _MealPlannerState extends State<MealPlanner> {
               ],
             ),
           ],
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            icon: const Icon(Icons.checklist),
+            label: const Text('Grocery checklist'),
+            onPressed: _saving ? null : () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => GroceryChecklistPage(
+                  monday: monday, store: GroceryChecklistStore(_store),
+                ),
+              ),
+            ),
+          ),
         ),
         if (_saving) const LinearProgressIndicator(),
         FutureBuilder<MealWeek>(
