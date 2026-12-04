@@ -902,6 +902,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
           onChanged: (value) => link = value,
         ),
         const Text('If the page opens only in your browser, save it as an HTML file and open that file here.'),
+        const Text('Import build: ${String.fromEnvironment('RECIPE_IMPORT_BUILD', defaultValue: 'HTTPS')}'),
       ]),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),

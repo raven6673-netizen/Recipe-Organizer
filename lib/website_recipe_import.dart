@@ -101,7 +101,7 @@ class WebsiteRecipeImport {
         continue;
       }
       if (response.statusCode != HttpStatus.ok) {
-        throw FormatException('The website returned HTTP ${response.statusCode}. '
+        throw FormatException('${source.host} returned HTTP ${response.statusCode}. '
             'If it opens in your browser, save it as HTML and choose Open saved HTML.');
       }
       final type = response.headers.contentType;

@@ -35,7 +35,10 @@ jobs:
             -addext 'subjectAltName=DNS:recipe-test.invalid' \
             -keyout "$tls/key.pem" -out "$tls/cert.pem"
           dart run tool/check_recipe_https.dart "$tls/cert.pem" "$tls/key.pem"
-      - run: flutter build linux --release
+      - name: Check direct import on both public recipe pages
+        continue-on-error: true
+        run: dart run tool/check_public_recipe_import.dart
+      - run: flutter build linux --release --dart-define="RECIPE_IMPORT_BUILD=HTTPS-${GITHUB_SHA:0:7}"
       - name: Package a self-contained app directory
         shell: bash
         run: |
