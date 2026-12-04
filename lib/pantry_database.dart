@@ -26,6 +26,10 @@ String? pantryBarcodeKey(String input) {
 
 enum PantryExpiry { undated, fresh, soon, past }
 
+enum PantryLabelOrigin { package, manufacturer }
+
+typedef PantrySourcedLabel = ({String text, PantryLabelOrigin origin});
+
 class PantryItem {
   const PantryItem({this.id, required this.name, required this.quantity,
     this.unit = '', this.location = '', this.expiry, this.barcode, this.packageSize = '', this.brand = '',
@@ -38,6 +42,22 @@ class PantryItem {
   final String? expiry, barcode;
   final Map<PantryLabelField, String> printedLabel, manufacturerLabel;
   final String catalogTitle;
+
+  /// Keep both saved sources intact. A package scan can cover only one panel,
+  /// so resolve Nutrition Facts and ingredients separately.
+  PantrySourcedLabel? displayedLabel(PantryLabelField field) {
+    final printed = printedLabel[field]?.trim() ?? '';
+    if (printed.isNotEmpty) {
+      return (text: printed, origin: PantryLabelOrigin.package);
+    }
+    if (field == PantryLabelField.nutrition || field == PantryLabelField.ingredients) {
+      final website = manufacturerLabel[field]?.trim() ?? '';
+      if (website.isNotEmpty) {
+        return (text: website, origin: PantryLabelOrigin.manufacturer);
+      }
+    }
+    return null;
+  }
 
   static String dateKey(DateTime d) {
     String two(int value) => value.toString().padLeft(2, '0');

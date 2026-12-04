@@ -139,6 +139,13 @@ class _PantryState extends State<Pantry> {
 
   Future<void> _showPackageFacts(PantryItem item) async {
     final label = item.printedLabel;
+    final nutrition = item.displayedLabel(PantryLabelField.nutrition);
+    final ingredients = item.displayedLabel(PantryLabelField.ingredients);
+    final website = item.manufacturerLabel;
+    final referenceNutrition = nutrition?.origin == PantryLabelOrigin.package
+        ? website[PantryLabelField.nutrition] : null;
+    final referenceIngredients = ingredients?.origin == PantryLabelOrigin.package
+        ? website[PantryLabelField.ingredients] : null;
     final watched = DietaryScope.selection(context);
     final page = PantryManufacturerSource.productPage(item.manufacturerUrl);
     final canImport = PantryManufacturerImport.supportedPage(item.manufacturerUrl) != null;
@@ -158,7 +165,25 @@ class _PantryState extends State<Pantry> {
           children: [
             Text(item.name, style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
-            PantryNutritionFacts(text: label[PantryLabelField.nutrition] ?? '', showTitle: false),
+            if (nutrition != null)
+              Text(
+                nutrition.origin == PantryLabelOrigin.package
+                    ? 'Nutrition Facts from package'
+                    : 'Nutrition Facts from manufacturer website',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            PantryNutritionFacts(text: nutrition?.text ?? '', showTitle: false),
+            if (ingredients != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                ingredients.origin == PantryLabelOrigin.package
+                    ? PantryLabelField.ingredients.title
+                    : 'Ingredients from manufacturer website',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              SelectableText(ingredients.text),
+            ] else
+              const Text('No ingredients saved yet.'),
             const SizedBox(height: 12),
             if (item.id != null && pantryBarcodeKey(item.barcode ?? '') != null) ...[
               TextButton.icon(
@@ -203,19 +228,23 @@ class _PantryState extends State<Pantry> {
                 icon: const Icon(Icons.download_outlined),
                 label: Text(item.manufacturerLabel.isEmpty ? 'Import website label' : 'Review updated website label'),
               ),
-            if (item.manufacturerLabel.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text('Nutrition Facts from manufacturer website', style: Theme.of(context).textTheme.titleMedium),
-              PantryNutritionFacts(text: item.manufacturerLabel[PantryLabelField.nutrition] ?? '', showTitle: false),
-              const SizedBox(height: 8),
-              Text('Ingredients from manufacturer website', style: Theme.of(context).textTheme.titleSmall),
-              SelectableText(item.manufacturerLabel[PantryLabelField.ingredients] ?? ''),
-              if (item.manufacturerLabel[PantryLabelField.claims] case final warnings?) ...[
-                Text('Warnings from manufacturer website', style: Theme.of(context).textTheme.titleSmall),
-                SelectableText(warnings),
-              ],
-              _ManufacturerWarnings(item: item, watched: watched),
-            ],
+            if (referenceNutrition?.isNotEmpty == true ||
+                referenceIngredients?.isNotEmpty == true)
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text('Manufacturer label (reference only)'),
+                subtitle: const Text('Your package text takes priority.'),
+                children: [
+                  if (referenceNutrition?.isNotEmpty == true) ...[
+                    const Text('Nutrition Facts from manufacturer website'),
+                    PantryNutritionFacts(text: referenceNutrition!, showTitle: false),
+                  ],
+                  if (referenceIngredients?.isNotEmpty == true) ...[
+                    const Text('Ingredients from manufacturer website'),
+                    SelectableText(referenceIngredients!),
+                  ],
+                ],
+              ),
             const SizedBox(height: 12),
             Text('Allergens & sensitivities', style: Theme.of(context).textTheme.titleMedium),
             if (watched.isEmpty)
@@ -223,12 +252,17 @@ class _PantryState extends State<Pantry> {
             else
               DietaryBadges(checks: _labelChecks(watched, label)),
             const Text('Based on saved package text only. Recheck the current package before relying on it.'),
-            for (final field in [PantryLabelField.ingredients, PantryLabelField.claims])
-              if (label[field]?.isNotEmpty == true) ...[
-                const SizedBox(height: 8),
-                Text(field.title, style: Theme.of(context).textTheme.titleSmall),
-                SelectableText(label[field]!),
-              ],
+            if (label[PantryLabelField.claims] case final claims?) ...[
+              const SizedBox(height: 8),
+              Text(PantryLabelField.claims.title, style: Theme.of(context).textTheme.titleSmall),
+              SelectableText(claims),
+            ],
+            if (website[PantryLabelField.claims] case final warnings?) ...[
+              const SizedBox(height: 8),
+              Text('Warnings from manufacturer website', style: Theme.of(context).textTheme.titleSmall),
+              SelectableText(warnings),
+            ],
+            if (website.isNotEmpty) _ManufacturerWarnings(item: item, watched: watched),
           ],
         )),
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
@@ -251,7 +285,7 @@ class _PantryState extends State<Pantry> {
         await _load();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Manufacturer label saved separately from scanned label text.')),
+            const SnackBar(content: Text('Manufacturer label saved. Package fields take priority when available.')),
           );
         }
       } catch (_) {

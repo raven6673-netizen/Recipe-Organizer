@@ -97,7 +97,10 @@ void main() {
     expect(find.text('No gluten-free claim recorded'), findsOneWidget);
     await tap('Nutrition Facts');
     expect(find.text('Manufacturer website flags (check package)'), findsWidgets);
-    expect(find.text('Ingredients from manufacturer website'), findsOneWidget);
+    expect(find.text('Nutrition Facts from manufacturer website'), findsOneWidget);
+    expect(find.text('Ingredients from manufacturer website'), findsNothing);
     expect(find.text('Printed ingredient note.'), findsOneWidget);
+    await tap('Manufacturer label (reference only)');
+    expect(find.text('Ingredients from manufacturer website'), findsOneWidget);
   });
 }

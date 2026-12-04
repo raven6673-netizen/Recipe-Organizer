@@ -1,7 +1,7 @@
-name: Android barcode nutrition research preview
+name: Android label priority preview
 on:
   push:
-    branches: [feature/barcode-nutrition-research]
+    branches: [feature/pantry-label-source-priority]
     paths:
       - '.github/workflows/android-online-lookup-preview.yml'
       - 'lib/**'
@@ -19,6 +19,7 @@ on:
       - 'test/pantry_smartlabel_test.dart'
       - 'test/pantry_kikkoman_import_test.dart'
       - 'test/pantry_barcode_research_test.dart'
+      - 'test/pantry_label_priority_test.dart'
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   preview:
-    if: github.ref == 'refs/heads/feature/barcode-nutrition-research'
+    if: github.ref == 'refs/heads/feature/pantry-label-source-priority'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -53,13 +54,13 @@ jobs:
           source = gradle.read_text()
           old = 'applicationId = "com.recipeorganizer.recipe_organizer"'
           assert source.count(old) == 1
-          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.barcodenutritionpreview"'))
+          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.labelprioritypreview"'))
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           source = manifest.read_text()
           label = 'android:label="recipe_organizer"'
           assert source.count(label) == 1
-          source = source.replace(label, 'android:label="Recipe Organizer Barcode Nutrition Preview"')
+          source = source.replace(label, 'android:label="Recipe Organizer Label Priority Preview"')
           if 'android.permission.INTERNET' not in source:
               assert source.count("<application") == 1
               source = source.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application')
@@ -87,12 +88,12 @@ jobs:
           tool="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)/aapt"
           apk=build/app/outputs/flutter-apk/app-debug.apk
           "$tool" dump badging "$apk" > badging.txt
-          grep -F "package: name='com.recipeorganizer.recipe_organizer.barcodenutritionpreview'" badging.txt
-          grep -Fx "application-label:'Recipe Organizer Barcode Nutrition Preview'" badging.txt
+          grep -F "package: name='com.recipeorganizer.recipe_organizer.labelprioritypreview'" badging.txt
+          grep -Fx "application-label:'Recipe Organizer Label Priority Preview'" badging.txt
           grep -Fx "uses-permission: name='android.permission.INTERNET'" badging.txt
-          cp "$apk" RecipeOrganizer-Barcode-Nutrition-Preview.apk
+          cp "$apk" RecipeOrganizer-Label-Priority-Preview.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: android-barcode-nutrition-preview
-          path: RecipeOrganizer-Barcode-Nutrition-Preview.apk
+          name: android-label-priority-preview
+          path: RecipeOrganizer-Label-Priority-Preview.apk
           if-no-files-found: error
