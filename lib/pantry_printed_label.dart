@@ -132,7 +132,9 @@ class PantryPrintedLabel {
       for (var end = i; end < lines.length && end < i + 4; end++) {
         final phrase = lines.sublist(i, end + 1).join(' ');
         if (_glutenCertification.hasMatch(phrase)) {
-          claim = 'Certified Gluten-Free';
+          claim = i == end && DietaryCheck.isStandaloneFreeClaim(phrase)
+              ? phrase
+              : 'Certified Gluten-Free';
         } else if (_hoisinFrontTitle.firstMatch(phrase) case final match?) {
           claim = match[1];
         } else {
