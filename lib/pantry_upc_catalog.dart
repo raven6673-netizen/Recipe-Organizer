@@ -6,23 +6,13 @@ import 'pantry_manufacturer_import.dart';
 import 'pantry_manufacturer_source.dart';
 
 class PantryUpcDetails {
-  const PantryUpcDetails({
-    required this.title, required this.brand,
-    required this.description, required this.ingredients,
-  });
+  const PantryUpcDetails({required this.title, required this.brand});
 
-  final String title, brand, description, ingredients;
+  final String title, brand;
 }
 
 class PantryUpcCatalog {
   static Future<PantryUpcDetails?> Function(String)? testLookup;
-  static final _heading = RegExp(
-    r'(?:^|\r?\n)\s*ingredients\s*:\s*', caseSensitive: false,
-  );
-  static final _end = RegExp(
-    r'\r?\n\s*(?:nutrition facts|directions|description|warning)\b',
-    caseSensitive: false,
-  );
   static const _limit = 256 * 1024;
   static const _timeout = Duration(seconds: 8);
 
@@ -78,20 +68,10 @@ class PantryUpcCatalog {
     final row = matches.single;
     final title = _clean(row['title'], 200);
     final brand = _clean(row['brand'], 80);
-    final raw = row['description'] is String ? row['description'] as String : '';
-    var ingredients = _clean(row['ingredients'], 4000);
-    final heading = _heading.firstMatch(raw);
-    final description = _clean(heading == null ? raw : raw.substring(0, heading.start), 4000);
-    if (ingredients.isEmpty && heading != null) {
-      final body = raw.substring(heading.end);
-      final end = _end.firstMatch(body);
-      ingredients = _clean(end == null ? body : body.substring(0, end.start), 4000);
-    }
-    final shown = description.isEmpty ? title : description;
-    if (shown.isEmpty && ingredients.isEmpty) return null;
-    return PantryUpcDetails(
-      title: title, brand: brand, description: shown, ingredients: ingredients,
-    );
+    // UPCitemdb can include unsourced ingredients in its description. Only
+    // import the structured title and brand, not descriptions or ingredients.
+    if (title.isEmpty && brand.isEmpty) return null;
+    return PantryUpcDetails(title: title, brand: brand);
   }
 
   static String _clean(Object? value, int limit) {

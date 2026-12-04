@@ -8,7 +8,7 @@ import 'pantry_printed_label.dart';
 import 'pantry_upc_catalog.dart';
 
 typedef ReviewedBarcodeDetails = ({
-  ({String description, String ingredients})? catalog,
+  String? catalogTitle,
   ({String link, Map<PantryLabelField, String> fields})? manufacturer,
 });
 
@@ -51,23 +51,21 @@ class _PantryBarcodeResearchDialogState extends State<PantryBarcodeResearchDialo
                 const Text('Check the exact product and size. Online text stays separate from your printed label and can differ from the package.'),
                 if (catalog != null) ...[
                   const SizedBox(height: 12),
-                  Text('Description from UPCitemdb', style: Theme.of(context).textTheme.titleSmall),
-                  SelectableText(catalog.description),
-                  if (catalog.ingredients.isNotEmpty) ...[
-                    Text('Ingredients from UPCitemdb', style: Theme.of(context).textTheme.titleSmall),
-                    SelectableText(catalog.ingredients),
-                  ] else
-                    const Text('No ingredient list was returned by UPCitemdb.'),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Keep these UPCitemdb details'),
-                    value: _catalog,
-                    onChanged: (checked) => setState(() => _catalog = checked == true),
-                  ),
+                  Text('Product identification from UPCitemdb', style: Theme.of(context).textTheme.titleSmall),
+                  if (catalog.title.isNotEmpty) SelectableText(catalog.title),
+                  if (catalog.brand.isNotEmpty) Text('Brand: ${catalog.brand}'),
+                  const Text('Only the product name and brand are read here. Ingredients and Nutrition Facts come from the manufacturer or package.'),
+                  if (catalog.title.isNotEmpty)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Keep the UPCitemdb product name as a reference'),
+                      value: _catalog,
+                      onChanged: (checked) => setState(() => _catalog = checked == true),
+                    ),
                 ] else if (result.catalogUnavailable)
                   const Text('UPCitemdb is unavailable right now.')
                 else
-                  const Text('No matching UPCitemdb description was returned.'),
+                  const Text('No matching UPCitemdb product was returned.'),
                 const SizedBox(height: 12),
                 if (official != null) ...[
                   Text(official.label.title, style: Theme.of(context).textTheme.titleSmall),
@@ -103,8 +101,7 @@ class _PantryBarcodeResearchDialogState extends State<PantryBarcodeResearchDialo
             onPressed: !_catalog && !_official ? null : () => Navigator.pop<ReviewedBarcodeDetails>(
               context,
               (
-                catalog: _catalog && catalog != null
-                    ? (description: catalog.description, ingredients: catalog.ingredients) : null,
+                catalogTitle: _catalog ? catalog?.title : null,
                 manufacturer: _official && official != null
                     ? (link: official.page.toString(), fields: official.label.fields) : null,
               ),

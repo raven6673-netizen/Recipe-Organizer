@@ -168,17 +168,10 @@ class _PantryState extends State<Pantry> {
               ),
               const Text('Sends only the barcode to UPCitemdb and checks supported manufacturer labels. Nothing is saved until you review it.'),
             ],
-            if (item.catalogDescription.isNotEmpty || item.catalogIngredients.isNotEmpty) ...[
+            if (item.catalogTitle.isNotEmpty) ...[
               const SizedBox(height: 8),
-              if (item.catalogDescription.isNotEmpty) ...[
-                Text('Description from UPCitemdb', style: Theme.of(context).textTheme.titleSmall),
-                SelectableText(item.catalogDescription),
-              ],
-              if (item.catalogIngredients.isNotEmpty) ...[
-                Text('Ingredients from UPCitemdb', style: Theme.of(context).textTheme.titleSmall),
-                SelectableText(item.catalogIngredients),
-              ],
-              const Text('Catalog text is not the printed label. Compare with the actual package.'),
+              Text('Product name from UPCitemdb', style: Theme.of(context).textTheme.titleSmall),
+              SelectableText(item.catalogTitle),
             ],
             const SizedBox(height: 12),
             Text('Manufacturer source', style: Theme.of(context).textTheme.titleMedium),
@@ -286,7 +279,7 @@ class _PantryState extends State<Pantry> {
         id,
         barcode: barcode,
         existingLink: item.manufacturerUrl,
-        catalog: reviewed.catalog,
+        catalogTitle: reviewed.catalogTitle,
         manufacturer: reviewed.manufacturer,
       );
       await _load();

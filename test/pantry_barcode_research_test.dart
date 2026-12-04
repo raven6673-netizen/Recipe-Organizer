@@ -21,17 +21,22 @@ Map<String, Object> catalogResponse(String description, {String upc = kk.glutenF
 };
 
 void main() {
-  test('exact UPC catalog result separates only explicitly headed ingredients', () {
+  test('UPCitemdb identification ignores descriptions and ingredient fields', () {
     final product = PantryUpcCatalog.parse(
       catalogResponse('Sample sauce.\nINGREDIENTS: Water, sugar.\nDirections: Stir.'),
       kk.glutenFreeBarcode,
     )!;
-    expect(product.description, 'Sample sauce.');
-    expect(product.ingredients, 'Water, sugar.');
-    final plain = PantryUpcCatalog.parse(
-      catalogResponse('A snack with herbs.'), kk.glutenFreeBarcode,
-    )!;
-    expect(plain.ingredients, isEmpty);
+    expect(product.title, 'Synthetic gluten-free sauce');
+    expect(product.brand, 'Kikkoman');
+    final ingredientOnly = PantryUpcCatalog.parse({
+      'code': 'OK',
+      'items': [{
+        'upc': kk.glutenFreeBarcode,
+        'description': 'Not product identification',
+        'ingredients': 'Sample catalog ingredient',
+      }],
+    }, kk.glutenFreeBarcode);
+    expect(ingredientOnly, isNull);
     expect(() => PantryUpcCatalog.parse(
       catalogResponse('Irrelevant', upc: kk.regularBarcode), kk.glutenFreeBarcode,
     ), throwsFormatException);
@@ -53,7 +58,7 @@ void main() {
     expect(result.official?.label.barcode, kk.glutenFreeBarcode);
   });
 
-  testWidgets('saved item searches only on tap and keeps the three label sources separate', (
+  testWidgets('review never shows catalog ingredients and keeps the printed label unchanged', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -99,13 +104,14 @@ void main() {
     expect(requests, [kk.glutenFreeBarcode, kk.glutenFree]);
     final save = find.widgetWithText(FilledButton, 'Save reviewed results');
     expect(tester.widget<FilledButton>(save).onPressed, isNull);
-    await tap('Keep these UPCitemdb details');
+    expect(find.text('Sample catalog ingredient.'), findsNothing);
+    expect(find.text('Catalog text.'), findsNothing);
+    await tap('Keep the UPCitemdb product name as a reference');
     await tap('Use this manufacturer label for my package');
     await tap('Save reviewed results');
 
     final item = db.load().single;
-    expect(item.catalogDescription, 'Catalog text.');
-    expect(item.catalogIngredients, 'Sample catalog ingredient.');
+    expect(item.catalogTitle, 'Synthetic gluten-free sauce');
     expect(item.manufacturerUrl, kk.glutenFree);
     expect(item.manufacturerLabel[PantryLabelField.nutrition], contains('Sodium 180mg'));
     expect(item.printedLabel[PantryLabelField.ingredients], 'Physical label note.');
@@ -114,8 +120,8 @@ void main() {
       barcode: kk.glutenFreeBarcode, printedLabel: item.printedLabel,
       manufacturerUrl: item.manufacturerUrl, manufacturerLabel: item.manufacturerLabel,
     ));
-    expect(db.load().single.catalogIngredients, 'Sample catalog ingredient.');
+    expect(db.load().single.catalogTitle, 'Synthetic gluten-free sauce');
     db.put(PantryItem(id: item.id, name: item.name, quantity: 4, barcode: kk.regularBarcode));
-    expect(db.load().single.catalogIngredients, isEmpty);
+    expect(db.load().single.catalogTitle, isEmpty);
   });
 }
