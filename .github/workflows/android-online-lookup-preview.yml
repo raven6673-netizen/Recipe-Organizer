@@ -1,7 +1,7 @@
-name: Android grocery search preview
+name: Android offline beta checkpoint
 on:
   push:
-    branches: [feature/grocery-checklist-search]
+    branches: [feature/offline-beta-checkpoint]
     paths:
       - '.github/workflows/android-online-lookup-preview.yml'
       - 'lib/**'
@@ -18,6 +18,7 @@ on:
       - 'test/pantry_transfer_test.dart'
       - 'test/meal_planner_test.dart'
       - 'test/grocery_checklist_test.dart'
+      - 'test/offline_beta_flow_test.dart'
       - 'test/grocery_extras_test.dart'
       - 'test/cooking_mode_test.dart'
       - 'test/cooking_timer_test.dart'
@@ -39,7 +40,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   preview:
-    if: github.ref == 'refs/heads/feature/grocery-checklist-search'
+    if: github.ref == 'refs/heads/feature/offline-beta-checkpoint'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -65,20 +66,20 @@ jobs:
           source = gradle.read_text()
           old = 'applicationId = "com.recipeorganizer.recipe_organizer"'
           assert source.count(old) == 1
-          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.grocerysearchpreview"'))
+          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.offlinebetacheckpoint"'))
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           source = manifest.read_text()
           label = 'android:label="recipe_organizer"'
           assert source.count(label) == 1
-          source = source.replace(label, 'android:label="Recipe Organizer Grocery Search Preview"')
+          source = source.replace(label, 'android:label="Recipe Organizer Offline Beta Checkpoint"')
           if 'android.permission.INTERNET' not in source:
               assert source.count("<application") == 1
               source = source.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application')
           manifest.write_text(source)
           PY
       - run: flutter pub get
-      - run: flutter test test/meal_planner_test.dart test/grocery_checklist_test.dart test/grocery_extras_test.dart test/continue_cooking_test.dart test/cooking_progress_test.dart test/cooking_timer_test.dart test/cooking_mode_test.dart test/recipe_cook_estimate_test.dart
+      - run: flutter test
       - name: Build preview APK with bounded Maven rate-limit retry
         shell: bash
         run: |
@@ -100,12 +101,12 @@ jobs:
           tool="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)/aapt"
           apk=build/app/outputs/flutter-apk/app-debug.apk
           "$tool" dump badging "$apk" > badging.txt
-          grep -F "package: name='com.recipeorganizer.recipe_organizer.grocerysearchpreview'" badging.txt
-          grep -Fx "application-label:'Recipe Organizer Grocery Search Preview'" badging.txt
+          grep -F "package: name='com.recipeorganizer.recipe_organizer.offlinebetacheckpoint'" badging.txt
+          grep -Fx "application-label:'Recipe Organizer Offline Beta Checkpoint'" badging.txt
           grep -Fx "uses-permission: name='android.permission.INTERNET'" badging.txt
-          cp "$apk" RecipeOrganizer-Grocery-Search-Preview.apk
+          cp "$apk" RecipeOrganizer-Offline-Beta-Checkpoint.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: android-grocery-search-preview
-          path: RecipeOrganizer-Grocery-Search-Preview.apk
+          name: android-offline-beta-checkpoint
+          path: RecipeOrganizer-Offline-Beta-Checkpoint.apk
           if-no-files-found: error
