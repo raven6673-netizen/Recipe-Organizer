@@ -315,6 +315,33 @@ class PantryDatabase {
     webReviewPending: row['web_review_pending'] == 1,
   )).toList();
 
+  void organize(Set<int> ids, {String? location, String? category}) {
+    location = location?.trim();
+    category = category?.trim();
+    if ((location?.length ?? 0) > 80 || (category?.length ?? 0) > 60 ||
+        (location == null && category == null)) {
+      throw const FormatException('Invalid pantry location or category.');
+    }
+    if (ids.isEmpty) return;
+    database.execute('BEGIN IMMEDIATE');
+    try {
+      for (final id in ids) {
+        database.execute(
+          'UPDATE pantry_items SET location=coalesce(?,location), '
+          'category=coalesce(?,category) WHERE id=?',
+          [location, category, id],
+        );
+        if (database.select('SELECT changes() AS count').single['count'] != 1) {
+          throw StateError('A selected pantry item is no longer available.');
+        }
+      }
+      database.execute('COMMIT');
+    } catch (_) {
+      database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
   void remove(int id) => database.execute('DELETE FROM pantry_items WHERE id=?', [id]);
 
   void close() => database.dispose();

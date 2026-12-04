@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'dietary_watch.dart';
 import 'pantry_database.dart';
 import 'pantry_printed_label.dart';
 
@@ -90,11 +91,14 @@ class PantryCatalog {
     if (name.isEmpty && size.isEmpty && brand.isEmpty) return null;
     final ingredients = _displayText(product['ingredients_text_en'] ?? product['ingredients_text'],
         PantryPrintedLabel.maxLength);
-    final contains = _allergens(product['allergens_tags']);
-    final traces = _allergens(product['traces_tags']);
-    final labels = product['labels_tags'];
+    final contains = _englishTags(product['allergens_tags']);
+    final traces = _englishTags(product['traces_tags']);
+    final labels = _englishTags(product['labels_tags']);
+    final certifications = DietaryCheck.websiteCertifications(labels.join('\n'));
     final claims = [
-      if (labels is List && labels.contains('en:gluten-free')) 'Gluten-free.',
+      ...certifications.values,
+      if (!certifications.containsKey(DietaryWatch.gluten) && labels.contains('gluten free'))
+        'Gluten-free.',
       if (contains.isNotEmpty) 'Contains: ${contains.join(', ')}.',
       if (traces.isNotEmpty) 'May contain: ${traces.join(', ')}.',
     ].join('\n');
@@ -106,7 +110,7 @@ class PantryCatalog {
     });
   }
 
-  static List<String> _allergens(Object? tags) {
+  static List<String> _englishTags(Object? tags) {
     if (tags is! List) return const [];
     return [
       for (final tag in tags.take(30))

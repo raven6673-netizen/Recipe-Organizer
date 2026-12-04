@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:recipe_organizer/dietary_symbols.dart';
+import 'package:recipe_organizer/dietary_watch.dart';
 import 'package:recipe_organizer/pantry.dart';
 import 'package:recipe_organizer/pantry_barcode.dart';
 import 'package:recipe_organizer/pantry_catalog.dart';
@@ -106,5 +108,159 @@ void main() {
     expect(db.pendingWebCount(), 0);
     expect(db.load().single.quantity, 3);
     expect(db.load().single.category, 'Spices & seasonings');
+  });
+  testWidgets('calendar mode can switch to the masked date field',
+      (tester) async {
+    String? result;
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) {
+      return TextButton(
+        onPressed: () async {
+          result = await showDialog<String>(
+            context: context,
+            builder: (_) => const PantryDateInput(
+              current: '2026-12-04',
+              startWithCalendar: true,
+            ),
+          );
+        },
+        child: const Text('Open date'),
+      );
+    })));
+    await tester.tap(find.text('Open date'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CalendarDatePicker), findsOneWidget);
+    await tester.tap(find.text('Type date'));
+    await tester.pumpAndSettle();
+    expect(find.text('12/04/2026'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '02292028');
+    expect(find.text('02/29/2028'), findsOneWidget);
+    await tester.tap(find.text('Use calendar'));
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<CalendarDatePicker>(find.byType(CalendarDatePicker))
+            .initialDate,
+        DateTime(2028, 2, 29));
+    await tester.tap(find.text('Use date'));
+    await tester.pumpAndSettle();
+    expect(result, '2028-02-29');
+  });
+
+  testWidgets(
+      'bulk changes keep the same item selection and preserve other fields',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(780, 1150);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final db = PantryDatabase(sqlite3.openInMemory());
+    PantryStore.testDatabase = db;
+    addTearDown(() {
+      PantryStore.testDatabase = null;
+      db.close();
+    });
+    db.put(const PantryItem(
+        name: 'Seasoning A', quantity: 2, expiry: '2030-12-04'));
+    db.put(const PantryItem(name: 'Seasoning B', quantity: 3));
+    db.put(const PantryItem(name: 'Rice', quantity: 1, location: 'Cupboard'));
+    final original = db.load();
+    expect(() => db.organize({original.first.id!, 999999}, location: 'Wrong'),
+        throwsStateError);
+    expect(db.load().first.location, 'Cupboard');
+    await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
+      body: SingleChildScrollView(child: Pantry()),
+    )));
+    await tester.pumpAndSettle();
+    Future<void> tap(String text) async {
+      final target = find.text(text);
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('Select items');
+    await tester.enterText(find.byType(TextField), 'Seasoning');
+    await tester.pumpAndSettle();
+    await tap('Select visible');
+    expect(find.text('2 selected'), findsOneWidget);
+    await tap('Change location');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Location'), 'Spice rack');
+    await tester.pumpAndSettle();
+    await tap('Apply');
+    expect(find.text('Group by: Location'), findsOneWidget);
+    await tap('Change category');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Category'), 'Seasonings');
+    await tester.pumpAndSettle();
+    await tap('Apply');
+    expect(find.text('Group by: Category'), findsOneWidget);
+    final items = db.load();
+    expect(items.first.location, 'Cupboard');
+    expect(items.skip(1).map((item) => item.location),
+        ['Spice rack', 'Spice rack']);
+    expect(items.skip(1).map((item) => item.category),
+        ['Seasonings', 'Seasonings']);
+    expect(items[1].quantity, 2);
+    expect(items[1].expiry, '2030-12-04');
+    await tap('Done selecting');
+    expect(find.text('Select items'), findsOneWidget);
+  });
+
+  testWidgets(
+      'website certifications have a verified icon and declared allergens warn',
+      (tester) async {
+    const website = """
+<script type="application/ld+json">{"@type":"Product","name":"Seasoning",
+"contains":["Sesame","Soy","Buckwheat"],"certifications":["Certified Gluten-Free"]}</script>
+<h2>Certifications</h2><ul><li>Certified Peanut-Free</li><li>Not certified egg-free</li></ul>
+""";
+    final fields = parsePantryWebProduct(website).fields;
+    final claims = fields[PantryLabelField.claims]!;
+    expect(DietaryCheck.websiteCertifications(claims).keys,
+        unorderedEquals([DietaryWatch.gluten, DietaryWatch.peanuts]));
+    expect(claims, contains('Contains: Sesame, Soy, Buckwheat'));
+    expect(DietaryCheck.otherWebsiteAllergens(claims), {'Buckwheat'});
+    expect(
+        DietaryCheck.websiteCertifications(
+            'This product is not certified egg-free.'),
+        isEmpty);
+    final db = PantryDatabase(sqlite3.openInMemory());
+    PantryStore.testDatabase = db;
+    addTearDown(() {
+      PantryStore.testDatabase = null;
+      db.close();
+    });
+    db.put(PantryItem(
+      name: 'A Seasoning',
+      quantity: 1,
+      manufacturerUrl: 'https://example.com/products/seasoning',
+      manufacturerLabel: fields,
+    ));
+    db.put(const PantryItem(
+      name: 'B Conflicting Seasoning',
+      quantity: 1,
+      manufacturerUrl: 'https://example.com/products/conflicting',
+      manufacturerLabel: {
+        PantryLabelField.claims: 'Certified Gluten-Free\nContains: Wheat.'
+      },
+    ));
+    await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
+      body: SingleChildScrollView(child: Pantry()),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Certified gluten-free · Verified website claim'),
+        findsOneWidget);
+    expect(find.byTooltip('Gluten: conflicting label text · Website'),
+        findsOneWidget);
+    final warnings =
+        tester.widgetList<DietarySymbol>(find.byType(DietarySymbol));
+    expect(
+        warnings.any((symbol) =>
+            symbol.category == DietaryWatch.sesame &&
+            symbol.status == DietaryStatus.ingredient),
+        isTrue);
   });
 }

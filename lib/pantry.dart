@@ -47,6 +47,8 @@ class _PantryState extends State<Pantry> {
   var _query = '';
   var _filter = _Filter.all;
   var _group = _Group.none;
+  final _selected = <int>{};
+  var _selecting = false;
 
   @override
   void initState() {
@@ -58,7 +60,14 @@ class _PantryState extends State<Pantry> {
     try {
       final db = await PantryStore.open(householdId: widget.householdId);
       final result = db.load();
-      if (mounted) setState(() { _items = result; _loading = false; _failed = false; });
+      if (mounted) {
+        setState(() {
+          _items = result;
+          _selected.retainAll(result.map((item) => item.id!));
+          _loading = false;
+          _failed = false;
+        });
+      }
     } catch (_) {
       if (mounted) setState(() { _loading = false; _failed = true; });
     }
@@ -286,9 +295,8 @@ class _PantryState extends State<Pantry> {
             const SizedBox(height: 12),
             Text('Allergens & sensitivities', style: Theme.of(context).textTheme.titleMedium),
             if (watched.isEmpty)
-              const Text('No household watch selections.')
-            else
-              _PantryAllergenIcons(item: item, watched: watched),
+              const Text('No household watch selections.'),
+            _PantryAllergenIcons(item: item, watched: watched),
             if (label[PantryLabelField.claims] case final claims?) ...[
               const SizedBox(height: 8),
               Text(PantryLabelField.claims.title, style: Theme.of(context).textTheme.titleSmall),
@@ -424,6 +432,79 @@ class _PantryState extends State<Pantry> {
     }
   }
 
+  void _toggleItem(int id) => setState(() {
+    if (!_selected.add(id)) _selected.remove(id);
+  });
+
+  Future<void> _organize(_Group field) async {
+    final ids = Set<int>.of(_selected);
+    final location = field == _Group.location;
+    final label = location ? 'Location' : 'Category';
+    final existing = _items.map((item) => location
+        ? item.location
+        : item.category.isNotEmpty ? item.category : suggestPantryCategory(item.name))
+        .where((value) => value.isNotEmpty).toSet().toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    var value = '';
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(builder: (context, setDialogState) {
+        return AlertDialog(
+          title: Text('Change ${label.toLowerCase()} for ${ids.length} selected'),
+          scrollable: true,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                decoration: InputDecoration(labelText: label),
+                maxLength: location ? 80 : 60,
+                textCapitalization: TextCapitalization.words,
+                onChanged: (text) => setDialogState(() => value = text.trim()),
+              ),
+              if (existing.isNotEmpty)
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final option in existing.take(8))
+                      ActionChip(
+                        label: Text(option),
+                        onPressed: () => Navigator.pop(context, option),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: value.isEmpty ? null : () => Navigator.pop(context, value),
+              child: const Text('Apply'),
+            ),
+          ],
+        );
+      }),
+    );
+    if (!mounted || result == null) return;
+    setState(() => _removing = true);
+    try {
+      final db = await PantryStore.open(householdId: widget.householdId);
+      db.organize(ids, location: location ? result : null, category: location ? null : result);
+      if (mounted) {
+        setState(() => _group = field);
+        await _load();
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not update the selected pantry items.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _removing = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
@@ -460,12 +541,12 @@ class _PantryState extends State<Pantry> {
     final headings = groups.keys.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (!widget.reviewOnly) ...[
-        FilledButton.icon(onPressed: _removing ? null : _addItem,
+        FilledButton.icon(onPressed: _removing || _selecting ? null : _addItem,
             icon: const Icon(Icons.qr_code_scanner), label: const Text('Add pantry item')),
         Wrap(alignment: WrapAlignment.center, children: [
-          TextButton(onPressed: _removing ? null : () => _edit(),
+          TextButton(onPressed: _removing || _selecting ? null : () => _edit(),
               child: const Text('Enter item manually')),
-          TextButton(onPressed: _removing ? null : () => _findByBarcode(),
+          TextButton(onPressed: _removing || _selecting ? null : () => _findByBarcode(),
               child: const Text('Find or add by barcode')),
         ]),
         const SizedBox(height: 12),
@@ -491,6 +572,38 @@ class _PantryState extends State<Pantry> {
             DropdownMenuItem(value: _Group.location, child: Text('Group by: Location')),
           ],
         ),
+        if (!_selecting && _items.isNotEmpty)
+          TextButton.icon(
+            onPressed: _removing ? null : () => setState(() => _selecting = true),
+            icon: const Icon(Icons.checklist),
+            label: const Text('Select items'),
+          ),
+        if (_selecting) ...[
+          Text('${_selected.length} selected', style: Theme.of(context).textTheme.titleSmall),
+          Wrap(spacing: 8, children: [
+            TextButton(
+              onPressed: _removing || visible.isEmpty ? null : () => setState(
+                () => _selected.addAll(visible.map((item) => item.id!)),
+              ),
+              child: const Text('Select visible'),
+            ),
+            TextButton(
+              onPressed: _removing || _selected.isEmpty ? null : () => _organize(_Group.location),
+              child: const Text('Change location'),
+            ),
+            TextButton(
+              onPressed: _removing || _selected.isEmpty ? null : () => _organize(_Group.category),
+              child: const Text('Change category'),
+            ),
+            TextButton(
+              onPressed: _removing ? null : () => setState(() {
+                _selecting = false;
+                _selected.clear();
+              }),
+              child: const Text('Done selecting'),
+            ),
+          ]),
+        ],
       ],
       if (visible.isEmpty)
         Padding(padding: const EdgeInsets.symmetric(vertical: 24), child: Text(
@@ -514,12 +627,27 @@ class _PantryState extends State<Pantry> {
     final expiry = item.expiryOn(now);
     final red = theme.colorScheme.error;
     final nutrition = item.displayedLabel(PantryLabelField.nutrition);
+    final selected = _selected.contains(item.id);
     return Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       InkWell(
-        onTap: _removing ? null : () => widget.reviewOnly ? _reviewWeb(item) : _edit(item: item),
+        onTap: _removing ? null : () {
+          if (_selecting) {
+            _toggleItem(item.id!);
+          } else if (widget.reviewOnly) {
+            _reviewWeb(item);
+          } else {
+            _edit(item: item);
+          }
+        },
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (_selecting)
+              Checkbox(
+                value: selected,
+                semanticLabel: 'Select ${item.name}',
+                onChanged: _removing ? null : (_) => _toggleItem(item.id!),
+              ),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(item.name, style: theme.textTheme.titleMedium?.copyWith(
                 color: expiry == PantryExpiry.past ? red : null,
@@ -554,7 +682,7 @@ class _PantryState extends State<Pantry> {
               '${row.nutrient}: ${row.amount}',
           ].join(' · ')),
         ),
-      Wrap(alignment: WrapAlignment.end, children: [
+      if (!_selecting) Wrap(alignment: WrapAlignment.end, children: [
         if (item.webReviewPending)
           TextButton(onPressed: _removing ? null : () => _reviewWeb(item),
               child: const Text('Compare with package')),
@@ -611,18 +739,6 @@ class _PantryWebReviewHomeState extends State<PantryWebReviewHome> {
   );
 }
 
-Iterable<DietaryCheck> _labelChecks(
-  Set<DietaryWatch> watched, Map<PantryLabelField, String> label,
-) => [
-  for (final watch in watched)
-    DietaryCheck.fromLabel(
-      watch,
-      claims: label[PantryLabelField.claims] ?? '',
-      ingredients: label[PantryLabelField.ingredients] ?? '',
-      nutrition: label[PantryLabelField.nutrition] ?? '',
-    ),
-];
-
 class _PantryAllergenIcons extends StatelessWidget {
   const _PantryAllergenIcons({required this.item, required this.watched});
   final PantryItem item;
@@ -635,27 +751,70 @@ class _PantryAllergenIcons extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final warnings = _labelChecks(DietaryWatch.values.toSet(), item.manufacturerLabel).toList();
-    final package = _labelChecks(DietaryWatch.values.toSet(), item.printedLabel).toList();
+    final websiteClaims = item.manufacturerLabel[PantryLabelField.claims] ?? '';
+    final certifications = DietaryCheck.websiteCertifications(websiteClaims);
     final badges = <Widget>[];
-    for (var i = 0; i < package.length; i++) {
-      final printed = package[i];
-      final website = warnings[i];
-      final usePrinted = _warning(printed.status) || (!_warning(website.status) &&
-          printed.status != DietaryStatus.unknown);
+    for (final category in DietaryWatch.values) {
+      final printed = DietaryCheck.fromLabel(
+        category,
+        claims: item.printedLabel[PantryLabelField.claims] ?? '',
+        ingredients: item.printedLabel[PantryLabelField.ingredients] ?? '',
+        nutrition: item.printedLabel[PantryLabelField.nutrition] ?? '',
+      );
+      final website = DietaryCheck.fromLabel(
+        category,
+        claims: [
+          if (certifications[category] case final certification?) certification,
+          websiteClaims,
+        ].join('\n'),
+        ingredients: item.manufacturerLabel[PantryLabelField.ingredients] ?? '',
+        nutrition: item.manufacturerLabel[PantryLabelField.nutrition] ?? '',
+      );
+      final usePrinted = _warning(printed.status) ||
+          (!_warning(website.status) && printed.status != DietaryStatus.unknown &&
+              !certifications.containsKey(category));
       final check = usePrinted ? printed : website;
       if (check.status == DietaryStatus.unknown) continue;
-      final applies = watched.contains(check.category);
-      final flag = _warning(check.status) && applies
+      final applies = watched.contains(category);
+      final declaredWarning = _warning(DietaryCheck.fromLabel(category, claims: websiteClaims).status);
+      final certified = !usePrinted && check.status == DietaryStatus.printedFree &&
+          certifications.containsKey(category);
+      final flag = _warning(check.status) && (applies || declaredWarning)
           ? DietaryStatus.ingredient
           : check.status == DietaryStatus.printedFree ? DietaryStatus.printedFree : null;
-      final detail = check.status == DietaryStatus.printedFree
-          ? '${check.category.label}-free claim'
-          : check.message;
+      final detail = certified
+          ? '${certifications[category]} · Verified website claim'
+          : check.status == DietaryStatus.printedFree
+              ? '${category.label}-free claim · ${usePrinted ? 'Package' : 'Website'}'
+              : '${check.message} · ${usePrinted ? 'Package' : 'Website'}';
       badges.add(Tooltip(
-        message: '$detail · ${usePrinted ? 'Package' : 'Website'}'
-            '${!applies ? ' · Outside household watches' : ''}',
-        child: DietarySymbol(category: check.category, status: flag),
+        message: '$detail${!applies ? ' · Outside household watches' : ''}',
+        child: Stack(
+          children: [
+            DietarySymbol(category: category, status: flag),
+            if (certified || flag == DietaryStatus.ingredient)
+              Positioned(
+                right: 0,
+                bottom: 0,
+                child: Icon(
+                  certified ? Icons.verified : Icons.warning_amber_rounded,
+                  size: 15,
+                  color: certified ? Theme.of(context).colorScheme.onSurface
+                      : Theme.of(context).colorScheme.error,
+                ),
+              ),
+          ],
+        ),
+      ));
+    }
+    final otherAllergens = DietaryCheck.otherWebsiteAllergens(websiteClaims);
+    if (otherAllergens.isNotEmpty) {
+      badges.add(Tooltip(
+        message: 'Website allergen warning · ${otherAllergens.join(', ')}',
+        child: SizedBox.square(
+          dimension: 36,
+          child: Icon(Icons.warning_amber_rounded, color: Theme.of(context).colorScheme.error),
+        ),
       ));
     }
     return Wrap(spacing: 2, runSpacing: 2, children: badges);
@@ -783,23 +942,14 @@ class _PantryEditorState extends State<_PantryEditor> {
     return value;
   }
 
-  Future<void> _date() async {
-    final current = DateTime.now();
-    final date = await showDatePicker(context: context,
-        initialDate: DateTime.tryParse(_expiry ?? '') ?? current,
-        firstDate: DateTime(1900), lastDate: DateTime(2200, 12, 31),
-        initialEntryMode: DatePickerEntryMode.calendarOnly);
-    if (mounted && date != null) {
-      setState(() {
-        _expiry = PantryItem.dateKey(date);
-        _dateMessage = null;
-      });
-    }
-  }
-
-  Future<void> _typeDate() async {
-    final value = await showDialog<String>(context: context,
-        builder: (_) => PantryDateInput(current: _expiry));
+  Future<void> _typeDate({bool startWithCalendar = false}) async {
+    final value = await showDialog<String>(
+      context: context,
+      builder: (_) => PantryDateInput(
+        current: _expiry,
+        startWithCalendar: startWithCalendar,
+      ),
+    );
     if (!mounted || value == null) return;
     setState(() { _expiry = value; _dateMessage = null; });
   }
@@ -1171,8 +1321,8 @@ class _PantryEditorState extends State<_PantryEditor> {
             TextButton(onPressed: _saving || _readingLabel ? null : _typeDate,
               child: Text(_expiry ?? 'Add expiry date')),
             IconButton(
-              onPressed: _saving || _readingLabel ? null : _date,
-              tooltip: 'Choose expiry date on calendar',
+              onPressed: _saving || _readingLabel ? null : () => _typeDate(startWithCalendar: true),
+              tooltip: 'Choose or type expiry date',
               icon: const Icon(Icons.calendar_today_outlined),
             ),
             if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)

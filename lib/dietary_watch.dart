@@ -188,6 +188,63 @@ class DietaryCheck {
     (pattern) => pattern.hasMatch(line.replaceAll(RegExp(r'[.!]+$'), '')),
   );
 
+  /// Extract explicit product certifications from published claim text.
+  static Map<DietaryWatch, String> websiteCertifications(String text) {
+    final clauses = text.split(RegExp(r'[\r\n;•]+|(?<=[.!?])\s+'));
+    return {
+      for (final watch in DietaryWatch.values)
+        if (watch.freeTerm != null)
+          for (final clause in clauses)
+            if (_websiteCertification[watch]!.firstMatch(clause.trim())
+                case final match?)
+              watch: 'Certified ${match.group(1)!.toLowerCase()}-free',
+    };
+  }
+
+  static final _websiteDeclaration = RegExp(
+    r'^\s*(?:contains|may\s+contain|allergens?)(?:\s*:\s*|\s+)(.+)$',
+    caseSensitive: false,
+  );
+  static final _allergenSeparator =
+      RegExp(r'[,;]|\s+and\s+', caseSensitive: false);
+
+  /// Keep explicit website warnings for allergens outside the built-in icons.
+  static Set<String> otherWebsiteAllergens(String claims) {
+    final others = <String>{};
+    for (final line in claims.split(RegExp(r'[\r\n]+'))) {
+      final declaration = _websiteDeclaration.firstMatch(line)?.group(1);
+      if (declaration == null ||
+          RegExp(r'^\s*(?:no|none|not|free)\b', caseSensitive: false)
+              .hasMatch(declaration)) {
+        continue;
+      }
+      for (final part in declaration.split(_allergenSeparator)) {
+        final name = part.trim().replaceFirst(RegExp(r'[.!]+$'), '');
+        if (name.isEmpty ||
+            name.length > 80 ||
+            RegExp(r'^(?:no|none|not|free)\b|\bfree$', caseSensitive: false)
+                .hasMatch(name)) {
+          continue;
+        }
+        if (!_terms.values.any((pattern) => pattern.hasMatch(name))) {
+          others.add(name);
+        }
+      }
+    }
+    return others;
+  }
+
+  static final _websiteCertification = {
+    for (final watch in DietaryWatch.values)
+      if (watch.freeTerm != null)
+        watch: RegExp(
+          r'^(?:(?:this (?:product|food)|it) is )?(?:[✓✔]\s*|certifications?:\s*)?'
+          'certified$_separator(${watch.freeTerm!})${_separator}free'
+          r'(?:\s+by [^.!?;]+)?(?:\s*[✓✔®™])*[.!]?$',
+          caseSensitive: false,
+        ),
+  };
+
   static DietaryCheck fromLabel(
     DietaryWatch category, {
     String claims = '',

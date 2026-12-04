@@ -48,8 +48,10 @@ class PantryDateFormatter extends TextInputFormatter {
 }
 
 class PantryDateInput extends StatefulWidget {
-  const PantryDateInput({super.key, this.current});
+  const PantryDateInput(
+      {super.key, this.current, this.startWithCalendar = false});
   final String? current;
+  final bool startWithCalendar;
 
   @override
   State<PantryDateInput> createState() => _PantryDateInputState();
@@ -57,10 +59,32 @@ class PantryDateInput extends StatefulWidget {
 
 class _PantryDateInputState extends State<PantryDateInput> {
   final _form = GlobalKey<FormState>();
+  static final _first = DateTime(1900);
+  static final _last = DateTime(2200, 12, 31);
+  late var _calendar = widget.startWithCalendar;
+  late var _chosen = DateTime.tryParse(widget.current ?? '');
   late final _date = TextEditingController(
-      text: widget.current == null
-          ? ''
-          : '${widget.current!.substring(5, 7)}/${widget.current!.substring(8)}/${widget.current!.substring(0, 4)}');
+    text: _chosen == null ? '' : _display(_chosen!),
+  );
+
+  String _display(DateTime date) {
+    final key = PantryItem.dateKey(date);
+    return '${key.substring(5, 7)}/${key.substring(8)}/${key.substring(0, 4)}';
+  }
+
+  DateTime? get _calendarDate {
+    final date = _chosen;
+    return date == null || date.isBefore(_first) || date.isAfter(_last)
+        ? null
+        : date;
+  }
+
+  void _switchMode() {
+    final typed = PantryDateFormatter.dateKey(_date.text);
+    if (!_calendar && typed != null) _chosen = DateTime.parse(typed);
+    if (_calendar && _chosen != null) _date.text = _display(_chosen!);
+    setState(() => _calendar = !_calendar);
+  }
 
   @override
   void dispose() {
@@ -69,7 +93,11 @@ class _PantryDateInputState extends State<PantryDateInput> {
   }
 
   void _submit() {
-    if (_form.currentState!.validate()) {
+    if (_calendar) {
+      if (_calendarDate case final date?) {
+        Navigator.pop(context, PantryItem.dateKey(date));
+      }
+    } else if (_form.currentState!.validate()) {
       Navigator.pop(context, PantryDateFormatter.dateKey(_date.text));
     }
   }
@@ -77,27 +105,48 @@ class _PantryDateInputState extends State<PantryDateInput> {
   @override
   Widget build(BuildContext context) => AlertDialog(
         title: const Text('Enter expiration date'),
-        content: Form(
-          key: _form,
-          child: TextFormField(
-            controller: _date,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            inputFormatters: [PantryDateFormatter()],
-            decoration: const InputDecoration(
-                labelText: 'Expiration date', hintText: 'MM/DD/YYYY'),
-            validator: (value) =>
-                PantryDateFormatter.dateKey(value ?? '') == null
-                    ? 'Enter a valid date as MM/DD/YYYY'
-                    : null,
-            onFieldSubmitted: (_) => _submit(),
-          ),
-        ),
+        scrollable: true,
+        content: _calendar
+            ? SizedBox(
+                width: 330,
+                child: CalendarDatePicker(
+                  initialDate: _calendarDate,
+                  firstDate: _first,
+                  lastDate: _last,
+                  onDateChanged: (value) => setState(() => _chosen = value),
+                ),
+              )
+            : Form(
+                key: _form,
+                child: TextFormField(
+                  controller: _date,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [PantryDateFormatter()],
+                  decoration: const InputDecoration(
+                      labelText: 'Expiration date', hintText: 'MM/DD/YYYY'),
+                  validator: (value) =>
+                      PantryDateFormatter.dateKey(value ?? '') == null
+                          ? 'Enter a valid date as MM/DD/YYYY'
+                          : null,
+                  onFieldSubmitted: (_) => _submit(),
+                ),
+              ),
         actions: [
+          TextButton.icon(
+            onPressed: _switchMode,
+            icon: Icon(_calendar
+                ? Icons.edit_outlined
+                : Icons.calendar_today_outlined),
+            label: Text(_calendar ? 'Type date' : 'Use calendar'),
+          ),
           TextButton(
               onPressed: () => Navigator.pop(context),
               child: const Text('Cancel')),
-          FilledButton(onPressed: _submit, child: const Text('Use date')),
+          FilledButton(
+            onPressed: _calendar && _calendarDate == null ? null : _submit,
+            child: const Text('Use date'),
+          ),
         ],
       );
 }

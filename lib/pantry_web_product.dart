@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html;
 
+import 'dietary_watch.dart';
 import 'pantry_database.dart';
 import 'pantry_printed_label.dart';
 
@@ -80,7 +81,14 @@ PantryWebProduct parsePantryWebProduct(String document,
   }
   String find(List<String> keys) {
     for (final key in keys) {
-      final value = _clean(product[key]);
+      final raw = product[key];
+      final value = raw is List
+          ? raw
+              .take(30)
+              .map((entry) => _clean(entry))
+              .where((entry) => entry.isNotEmpty)
+              .join(', ')
+          : _clean(raw);
       if (value.isNotEmpty) return value;
       final property = properties[key.toLowerCase()];
       if (property?.isNotEmpty == true) return property!;
@@ -90,7 +98,8 @@ PantryWebProduct parsePantryWebProduct(String document,
 
   final ingredients = find(['ingredients', 'ingredient list']);
   final nutrition = find(['nutrition facts', 'nutrition']);
-  final contains = find(['allergens', 'contains']);
+  final contains = find(['contains']);
+  final allergens = find(['allergens', 'allergen statement']);
   final traces = find(['may contain', 'allergen advisory']);
   final claimedDiet = [product['suitableForDiet'], product['dietaryClaims']]
       .expand((value) => value is List ? value.take(20) : [value])
@@ -109,6 +118,25 @@ PantryWebProduct parsePantryWebProduct(String document,
         })
       : '';
   final description = _clean(product['description']);
+  final certifications = DietaryCheck.websiteCertifications([
+    find(['certifications', 'certification', 'hasCertification']),
+    for (final key in ['certifications', 'hasCertification', 'dietaryClaims'])
+      for (final entry in switch (product[key]) {
+        final List entries => entries.take(20),
+        final Object entry => [entry],
+        null => const [],
+      })
+        if (entry is Map)
+          _clean(entry['name'] ?? entry['certificationStatus'])
+        else
+          _clean(entry),
+    find(['dietary claims', 'claims']),
+    description,
+    productDetails,
+    if (singleProductPage)
+      _section(
+          page, {'certifications', 'certification', 'dietary certifications'}),
+  ].join('\n'));
   final details = '$description $productDetails';
   final titleClaim =
       !RegExp(r'\bnot\b', caseSensitive: false).hasMatch(title) &&
@@ -121,10 +149,14 @@ PantryWebProduct parsePantryWebProduct(String document,
               caseSensitive: false)
           .hasMatch(details.trim());
   final claims = <String>[
-    if (titleClaim || claimedDiet || detailsClaim) 'Gluten-free.',
+    ...certifications.values,
+    if (!certifications.containsKey(DietaryWatch.gluten) &&
+        (titleClaim || claimedDiet || detailsClaim))
+      'Gluten-free.',
     if (find(['dietary claims', 'claims']).isNotEmpty)
       find(['dietary claims', 'claims']),
     if (contains.isNotEmpty) 'Contains: $contains',
+    if (allergens.isNotEmpty && allergens != contains) 'Allergens: $allergens',
     if (traces.isNotEmpty) 'May contain: $traces',
   ];
   final ingredientText = ingredients.isNotEmpty
@@ -207,6 +239,11 @@ String _section(Document page, Set<String> names) {
               .where((text) => text.isNotEmpty)
               .join(' '));
         }
+      } else if (next.localName == 'ul' || next.localName == 'ol') {
+        lines.addAll(next.children
+            .where((item) => item.localName == 'li')
+            .take(8)
+            .map((item) => _clean(item.text)));
       } else {
         lines.add(_clean(next.text));
       }

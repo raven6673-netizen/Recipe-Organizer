@@ -130,7 +130,7 @@ void main() {
       await tester.tap(finder);
       await tester.pumpAndSettle();
     }
-    final websiteClaim = find.byTooltip('Gluten-free claim · Website');
+    final websiteClaim = find.byTooltip('Certified gluten-free · Verified website claim');
     expect(websiteClaim, findsNothing);
     await tap('Nutrition Facts');
     await tap('Import website label');
