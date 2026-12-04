@@ -1,0 +1,71 @@
+name: Linux desktop preview
+on:
+  push:
+    branches: [feature/linux-desktop-preview]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: github.ref == 'refs/heads/feature/linux-desktop-preview'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.38.5'
+          cache: true
+      - name: Install Linux build and display dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
+            libstdc++-12-dev libsqlite3-0 libsqlite3-dev xvfb xauth xdotool
+      - run: flutter create --no-pub --platforms=linux --org com.recipeorganizer.preview --project-name recipe_organizer .
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build linux --release
+      - name: Package a self-contained app directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          src=build/linux/x64/release/bundle
+          dest=out/RecipeOrganizer-Linux-Preview
+          mkdir -p "$dest"
+          cp -a "$src"/. "$dest"/
+          cp docs/linux-desktop-preview.md "$dest/README.md"
+          cp tool/start-recipe-organizer-linux.sh "$dest/Start-Recipe-Organizer"
+          chmod 755 "$dest/Start-Recipe-Organizer"
+          test -x "$dest/recipe_organizer"
+          test -d "$dest/data/flutter_assets"
+          test -f "$dest/lib/libflutter_linux_gtk.so"
+          ldd "$dest/recipe_organizer" | tee linux-dependencies.txt
+          if grep -F 'not found' linux-dependencies.txt; then exit 1; fi
+      - name: Launch the extracted app and check local storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$RUNNER_TEMP/recipe-launch-test"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/recipe-config-test"
+          xvfb-run -a bash -euo pipefail -c '
+            out/RecipeOrganizer-Linux-Preview/Start-Recipe-Organizer > launch.log 2>&1 &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true; cat launch.log" EXIT
+            for attempt in $(seq 1 30); do
+              kill -0 "$pid"
+              if xdotool search --onlyvisible --pid "$pid" >/dev/null 2>&1 &&
+                find "$XDG_DATA_HOME/recipe-organizer-linux-preview" -name cookbook.sqlite \
+                  -print -quit 2>/dev/null | grep -q .; then
+                exit 0
+              fi
+              sleep 1
+            done
+            exit 1
+          '
+          tar -czf out/RecipeOrganizer-Linux-x64.tar.gz -C out RecipeOrganizer-Linux-Preview
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recipe-organizer-linux-x64-preview
+          path: out/RecipeOrganizer-Linux-x64.tar.gz
+          if-no-files-found: error
