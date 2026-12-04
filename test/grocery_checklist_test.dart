@@ -102,7 +102,10 @@ void main() {
     expect(find.text('0 of 2 checked'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Next week'));
+    final nextWeek = find.byTooltip('Next week');
+    await tester.ensureVisible(nextWeek);
+    await tester.pumpAndSettle();
+    await tester.tap(nextWeek, warnIfMissed: true);
     await tester.pumpAndSettle();
     await tap('Grocery checklist');
     expect(find.textContaining('No ingredients yet'), findsOneWidget);
