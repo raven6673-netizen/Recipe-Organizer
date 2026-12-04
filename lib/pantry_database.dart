@@ -238,6 +238,12 @@ class PantryDatabase {
     }
   }
 
+  /// A local recipe/pantry copy should not load saved label evidence.
+  ResultSet productCopyFields() => database.select(
+    'SELECT id,name,brand,package_size,unit,barcode FROM pantry_items '
+    'ORDER BY name COLLATE NOCASE,id',
+  );
+
   List<PantryItem> load() => _items();
 
   List<PantryItem> findBarcode(String barcode) {

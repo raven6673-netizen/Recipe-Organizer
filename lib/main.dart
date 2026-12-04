@@ -6,6 +6,7 @@ import 'household_share_review.dart';
 import 'local_households.dart';
 import 'local_households_page.dart';
 import 'local_recipe_copy_page.dart';
+import 'local_pantry_copy_page.dart';
 import 'pantry.dart';
 import 'offline_sync_demo_page.dart';
 
@@ -174,6 +175,19 @@ class _KitchenHomeState extends State<KitchenHome> {
               onTap: () => Navigator.of(context).push<void>(
                 MaterialPageRoute(
                   builder: (_) => LocalRecipeCopyPage(households: households),
+                ),
+              ),
+            ),
+          ),
+          if (households.ready && selected == 4) Card(
+            child: ListTile(
+              leading: const Icon(Icons.inventory_2_outlined),
+              title: const Text('Copy pantry products on this device'),
+              subtitle: const Text('Start an out-of-stock list in another local household'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => LocalPantryCopyPage(households: households),
                 ),
               ),
             ),

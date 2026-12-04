@@ -1,7 +1,7 @@
 name: recipe_organizer
 description: Offline-first household cookbook.
 publish_to: none
-version: 0.4.0-dev.13+41
+version: 0.4.0-dev.14+42
 environment:
   sdk: '>=3.5.0 <4.0.0'
 dependencies:
