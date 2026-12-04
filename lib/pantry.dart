@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import 'pantry_barcode_research_dialog.dart';
 import 'pantry_catalog.dart';
 import 'pantry_database.dart';
 import 'dietary_preferences.dart';
@@ -20,7 +21,7 @@ import 'pantry_nutrition_rows.dart';
 import 'pantry_printed_label.dart';
 
 enum _Filter { all, attention, empty }
-enum _FactsAction { editLink, importWebsite }
+enum _FactsAction { editLink, importWebsite, barcodeResearch }
 
 class Pantry extends StatefulWidget {
   const Pantry({super.key, this.householdId = 0});
@@ -159,6 +160,27 @@ class _PantryState extends State<Pantry> {
             const SizedBox(height: 8),
             PantryNutritionFacts(text: label[PantryLabelField.nutrition] ?? '', showTitle: false),
             const SizedBox(height: 12),
+            if (item.id != null && pantryBarcodeKey(item.barcode ?? '') != null) ...[
+              TextButton.icon(
+                onPressed: () => Navigator.pop(context, _FactsAction.barcodeResearch),
+                icon: const Icon(Icons.manage_search),
+                label: const Text('Find product and Nutrition Facts'),
+              ),
+              const Text('Sends only the barcode to UPCitemdb and checks supported manufacturer labels. Nothing is saved until you review it.'),
+            ],
+            if (item.catalogDescription.isNotEmpty || item.catalogIngredients.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              if (item.catalogDescription.isNotEmpty) ...[
+                Text('Description from UPCitemdb', style: Theme.of(context).textTheme.titleSmall),
+                SelectableText(item.catalogDescription),
+              ],
+              if (item.catalogIngredients.isNotEmpty) ...[
+                Text('Ingredients from UPCitemdb', style: Theme.of(context).textTheme.titleSmall),
+                SelectableText(item.catalogIngredients),
+              ],
+              const Text('Catalog text is not the printed label. Compare with the actual package.'),
+            ],
+            const SizedBox(height: 12),
             Text('Manufacturer source', style: Theme.of(context).textTheme.titleMedium),
             if (parent != null) Text('Parent company: ${parent.parent}'),
             if (officialSearch != null)
@@ -222,6 +244,8 @@ class _PantryState extends State<Pantry> {
     if (!mounted) return;
     if (action == _FactsAction.editLink) {
       await _edit(item: item, openManufacturer: true);
+    } else if (action == _FactsAction.barcodeResearch) {
+      await _researchBarcode(item);
     } else if (action == _FactsAction.importWebsite) {
       final reviewed = await showDialog<Map<PantryLabelField, String>>(
         context: context,
@@ -243,6 +267,39 @@ class _PantryState extends State<Pantry> {
             const SnackBar(content: Text('Could not save the manufacturer label. Existing label text was not changed.')),
           );
         }
+      }
+    }
+  }
+
+  Future<void> _researchBarcode(PantryItem item) async {
+    final id = item.id;
+    final barcode = item.barcode;
+    if (id == null || barcode == null || pantryBarcodeKey(barcode) == null) return;
+    final reviewed = await showDialog<ReviewedBarcodeDetails>(
+      context: context,
+      builder: (_) => PantryBarcodeResearchDialog(item: item),
+    );
+    if (!mounted || reviewed == null) return;
+    try {
+      final db = await PantryStore.open(householdId: widget.householdId);
+      db.saveReviewedBarcodeDetails(
+        id,
+        barcode: barcode,
+        existingLink: item.manufacturerUrl,
+        catalog: reviewed.catalog,
+        manufacturer: reviewed.manufacturer,
+      );
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Reviewed online details saved separately from the package scan.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save the lookup results. Existing details were kept.')),
+        );
       }
     }
   }

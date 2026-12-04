@@ -29,13 +29,15 @@ enum PantryExpiry { undated, fresh, soon, past }
 class PantryItem {
   const PantryItem({this.id, required this.name, required this.quantity,
     this.unit = '', this.location = '', this.expiry, this.barcode, this.packageSize = '', this.brand = '',
-    this.manufacturerUrl = '', this.manufacturerLabel = const {}, this.printedLabel = const {}});
+    this.manufacturerUrl = '', this.manufacturerLabel = const {}, this.printedLabel = const {},
+    this.catalogDescription = '', this.catalogIngredients = ''});
 
   final int? id;
   final String name, unit, location, packageSize, brand, manufacturerUrl;
   final double quantity;
   final String? expiry, barcode;
   final Map<PantryLabelField, String> printedLabel, manufacturerLabel;
+  final String catalogDescription, catalogIngredients;
 
   static String dateKey(DateTime d) {
     String two(int value) => value.toString().padLeft(2, '0');
@@ -86,7 +88,9 @@ class PantryDatabase {
         brand TEXT NOT NULL DEFAULT '',
         manufacturer_url TEXT NOT NULL DEFAULT '',
         manufacturer_label TEXT NOT NULL DEFAULT '{}',
-        printed_label TEXT NOT NULL DEFAULT '{}'
+        printed_label TEXT NOT NULL DEFAULT '{}',
+        catalog_description TEXT NOT NULL DEFAULT '',
+        catalog_ingredients TEXT NOT NULL DEFAULT ''
       )
     ''');
     database.execute('BEGIN IMMEDIATE');
@@ -113,6 +117,12 @@ class PantryDatabase {
       }
       if (!columns.contains('printed_label')) {
         database.execute("ALTER TABLE pantry_items ADD COLUMN printed_label TEXT NOT NULL DEFAULT '{}'");
+      }
+      if (!columns.contains('catalog_description')) {
+        database.execute("ALTER TABLE pantry_items ADD COLUMN catalog_description TEXT NOT NULL DEFAULT ''");
+      }
+      if (!columns.contains('catalog_ingredients')) {
+        database.execute("ALTER TABLE pantry_items ADD COLUMN catalog_ingredients TEXT NOT NULL DEFAULT ''");
       }
       database.execute('CREATE INDEX IF NOT EXISTS pantry_barcode_lookup ON pantry_items(barcode_key)');
       database.execute('COMMIT');
@@ -153,7 +163,14 @@ class PantryDatabase {
     if (item.id == null) {
       database.execute('INSERT INTO pantry_items (name,quantity,unit,location,expiry,barcode,barcode_key,package_size,brand,manufacturer_url,manufacturer_label,printed_label) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', values);
     } else {
-      database.execute('UPDATE pantry_items SET name=?,quantity=?,unit=?,location=?,expiry=?,barcode=?,barcode_key=?,package_size=?,brand=?,manufacturer_url=?,manufacturer_label=?,printed_label=? WHERE id=?', [...values, item.id]);
+      database.execute('''
+        UPDATE pantry_items
+          SET name=?,quantity=?,unit=?,location=?,expiry=?,barcode=?,barcode_key=?,
+          package_size=?,brand=?,manufacturer_url=?,manufacturer_label=?,printed_label=?,
+          catalog_description=CASE WHEN barcode_key IS ? THEN catalog_description ELSE '' END,
+          catalog_ingredients=CASE WHEN barcode_key IS ? THEN catalog_ingredients ELSE '' END
+          WHERE id=?
+      ''', [...values, key, key, item.id]);
     }
   }
 
@@ -169,6 +186,46 @@ class PantryDatabase {
     }
   }
 
+  /// Write only explicitly accepted sources, without touching the package scan.
+  void saveReviewedBarcodeDetails(
+    int id, {
+    required String barcode,
+    required String existingLink,
+    ({String description, String ingredients})? catalog,
+    ({String link, Map<PantryLabelField, String> fields})? manufacturer,
+  }) {
+    final key = pantryBarcodeKey(barcode);
+    if (key == null || (catalog == null && manufacturer == null)) {
+      throw const FormatException('No reviewed barcode details.');
+    }
+    if (catalog != null &&
+        (catalog.description.length > 4000 || catalog.ingredients.length > 4000 ||
+          (catalog.description.trim().isEmpty && catalog.ingredients.trim().isEmpty))) {
+      throw const FormatException('Invalid catalog text.');
+    }
+    if (manufacturer != null &&
+        (PantryManufacturerSource.productPage(manufacturer.link) == null ||
+          manufacturer.fields[PantryLabelField.nutrition]?.trim().isNotEmpty != true ||
+          manufacturer.fields[PantryLabelField.ingredients]?.trim().isNotEmpty != true)) {
+      throw const FormatException('Incomplete manufacturer label.');
+    }
+    database.execute('''
+      UPDATE pantry_items SET
+        catalog_description=COALESCE(?,catalog_description),
+        catalog_ingredients=COALESCE(?,catalog_ingredients),
+        manufacturer_url=COALESCE(?,manufacturer_url),
+        manufacturer_label=COALESCE(?,manufacturer_label)
+      WHERE id=? AND barcode_key=? AND manufacturer_url=?
+    ''', [
+      catalog?.description, catalog?.ingredients, manufacturer?.link,
+      manufacturer == null ? null : PantryPrintedLabel.encode(manufacturer.fields),
+      id, key, existingLink,
+    ]);
+    if (database.select('SELECT changes() AS count').single['count'] != 1) {
+      throw StateError('The saved barcode or manufacturer link changed.');
+    }
+  }
+
   List<PantryItem> load() => _items();
 
   List<PantryItem> findBarcode(String barcode) {
@@ -177,7 +234,7 @@ class PantryDatabase {
   }
 
   List<PantryItem> _items([String? key]) => database.select(
-    'SELECT id,name,quantity,unit,location,expiry,barcode,package_size,brand,manufacturer_url,manufacturer_label,printed_label FROM pantry_items'
+    'SELECT id,name,quantity,unit,location,expiry,barcode,package_size,brand,manufacturer_url,manufacturer_label,printed_label,catalog_description,catalog_ingredients FROM pantry_items'
     '${key == null ? '' : ' WHERE barcode_key=?'} ORDER BY name COLLATE NOCASE,id',
     key == null ? [] : [key],
   ).map((row) => PantryItem(
@@ -193,6 +250,8 @@ class PantryDatabase {
     manufacturerUrl: row['manufacturer_url'] as String,
     manufacturerLabel: PantryPrintedLabel.decode(row['manufacturer_label'] as String),
     printedLabel: PantryPrintedLabel.decode(row['printed_label'] as String),
+    catalogDescription: row['catalog_description'] as String,
+    catalogIngredients: row['catalog_ingredients'] as String,
   )).toList();
 
   void remove(int id) => database.execute('DELETE FROM pantry_items WHERE id=?', [id]);
