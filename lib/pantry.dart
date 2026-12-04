@@ -235,13 +235,13 @@ class _PantryState extends State<Pantry> {
                 title: const Text('Manufacturer label (reference only)'),
                 subtitle: const Text('Your package text takes priority.'),
                 children: [
-                  if (referenceNutrition?.isNotEmpty == true) ...[
+                  if (referenceNutrition case final text? when text.isNotEmpty) ...[
                     const Text('Nutrition Facts from manufacturer website'),
-                    PantryNutritionFacts(text: referenceNutrition!, showTitle: false),
+                    PantryNutritionFacts(text: text, showTitle: false),
                   ],
-                  if (referenceIngredients?.isNotEmpty == true) ...[
+                  if (referenceIngredients case final text? when text.isNotEmpty) ...[
                     const Text('Ingredients from manufacturer website'),
-                    SelectableText(referenceIngredients!),
+                    SelectableText(text),
                   ],
                 ],
               ),
