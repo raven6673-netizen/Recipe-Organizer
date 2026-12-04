@@ -75,8 +75,10 @@ class _PantryBarcodeResearchDialogState extends State<PantryBarcodeResearchDialo
                   PantryNutritionFacts(text: official.label.fields[PantryLabelField.nutrition] ?? ''),
                   const Text('Ingredients from manufacturer'),
                   SelectableText(official.label.fields[PantryLabelField.ingredients] ?? ''),
-                  if (official.label.fields[PantryLabelField.claims] case final warning?)
-                    SelectableText(warning),
+                  if (official.label.fields[PantryLabelField.claims] case final claims?) ...[
+                    const Text('Claims and warnings from manufacturer'),
+                    SelectableText(claims),
+                  ],
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Use this manufacturer label for my package'),

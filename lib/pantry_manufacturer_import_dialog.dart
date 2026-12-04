@@ -50,9 +50,9 @@ class _PantryManufacturerImportDialogState extends State<PantryManufacturerImpor
                 const SizedBox(height: 8),
                 const Text('Ingredients on website'),
                 SelectableText(draft.fields[PantryLabelField.ingredients] ?? ''),
-                if (draft.fields[PantryLabelField.claims] case final warnings?) ...[
-                  const Text('Warnings on website'),
-                  SelectableText(warnings),
+                if (draft.fields[PantryLabelField.claims] case final claims?) ...[
+                  const Text('Claims and warnings on website'),
+                  SelectableText(claims),
                 ],
                 if (needsBarcode)
                   const Text('Scan or enter your package barcode in the pantry item before importing this label.'),
@@ -60,7 +60,7 @@ class _PantryManufacturerImportDialogState extends State<PantryManufacturerImpor
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('This website label matches my product and package'),
-                    subtitle: const Text('Website warnings will be shown separately and won’t override the printed label.'),
+                    subtitle: const Text('Website claims and warnings won’t verify or override your printed label.'),
                     value: _checked,
                     onChanged: (value) => setState(() => _checked = value == true),
                   ),

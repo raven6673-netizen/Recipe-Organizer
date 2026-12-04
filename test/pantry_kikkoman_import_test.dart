@@ -1,18 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:recipe_organizer/pantry.dart';
 import 'package:recipe_organizer/pantry_database.dart';
 import 'package:recipe_organizer/pantry_manufacturer_dialog.dart';
 import 'package:recipe_organizer/pantry_manufacturer_import.dart';
 import 'package:recipe_organizer/pantry_manufacturer_import_dialog.dart';
 import 'package:recipe_organizer/pantry_manufacturer_source.dart';
 import 'package:recipe_organizer/pantry_printed_label.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 const regular = 'https://kikkomanusa.com/products/hoisin-sauce/';
 const glutenFree = 'https://kikkomanusa.com/products/gluten-free-hoisin-sauce/';
 const regularBarcode = '041390015403';
 const glutenFreeBarcode = '041390024351';
 
-String label({bool gf = false}) {
+String label({bool gf = false, String? certifications}) {
   String row(String name, String amount, String percent) =>
       '<div class="nutrition-row"><span class="label">$name</span>'
       '<span class="value-gram">$amount</span><span class="value-percent">$percent</span></div>';
@@ -45,6 +47,12 @@ String label({bool gf = false}) {
         ${row('Protein', '&lt;1g', '-')}
       </div>
     </div>
+    ${certifications == null ? '' : '''
+    <div class="info-section">
+      <span class="section-label">Certifications</span>
+      <div class="section-content"><p>$certifications</p></div>
+    </div>
+    '''}
   </div>
 </div>
 ''';
@@ -74,6 +82,68 @@ void main() {
     expect(() => PantryManufacturerImport.parseKikkoman(
       Uri.parse(glutenFree), label(gf: true).replaceFirst('13.2 FL OZ', '15 FL OZ'),
     ), throwsFormatException);
+  });
+
+  test('only imports an explicit certification for the matched SKU', () {
+    final page = Uri.parse(glutenFree);
+    final certified = label(
+      gf: true, certifications: 'Synthetic certification, Certified Gluten-Free',
+    );
+    expect(PantryManufacturerImport.parseKikkoman(page, certified)
+        .fields[PantryLabelField.claims], 'Certified Gluten-Free');
+    final unrelated = '${label(gf: true)}<p>Certified Gluten-Free</p>';
+    expect(PantryManufacturerImport.parseKikkoman(page, unrelated)
+        .fields[PantryLabelField.claims], isNull);
+    expect(PantryManufacturerImport.parseKikkoman(
+      page, label(gf: true, certifications: 'Not certified Gluten-Free'),
+    ).fields[PantryLabelField.claims], isNull);
+    expect(PantryManufacturerImport.parseKikkoman(
+      Uri.parse(regular), label(certifications: 'Certified Gluten-Free'),
+    ).fields[PantryLabelField.claims], isNull);
+  });
+
+  testWidgets('reviewed certification is shown separately from package verification', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(560, 1100);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final db = PantryDatabase(sqlite3.openInMemory());
+    PantryStore.testDatabase = db;
+    PantryManufacturerImport.testFetch = (_) async =>
+        label(gf: true, certifications: 'Certified Gluten-Free');
+    addTearDown(() {
+      PantryStore.testDatabase = null;
+      PantryManufacturerImport.testFetch = null;
+      db.close();
+    });
+    db.put(const PantryItem(
+      name: 'Hoisin test item', quantity: 1, barcode: glutenFreeBarcode,
+      manufacturerUrl: glutenFree,
+    ));
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(
+      body: SingleChildScrollView(child: Pantry()),
+    )));
+    await tester.pumpAndSettle();
+    Future<void> tap(String text) async {
+      final finder = find.text(text);
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+    const websiteClaim = 'Gluten-free per manufacturer website (check package)';
+    expect(find.text(websiteClaim), findsNothing);
+    await tap('Nutrition Facts');
+    await tap('Import website label');
+    expect(find.text('Certified Gluten-Free'), findsOneWidget);
+    expect(db.load().single.manufacturerLabel, isEmpty);
+    await tap('This website label matches my product and package');
+    await tap('Save website label');
+    final saved = db.load().single;
+    expect(saved.manufacturerLabel[PantryLabelField.claims], 'Certified Gluten-Free');
+    expect(saved.printedLabel, isEmpty);
+    expect(find.text(websiteClaim), findsOneWidget);
+    expect(find.text('No gluten-free claim recorded'), findsOneWidget);
+    expect(find.text('Label says gluten-free'), findsNothing);
   });
 
   testWidgets('a regular page cannot be saved over a gluten-free barcode', (tester) async {

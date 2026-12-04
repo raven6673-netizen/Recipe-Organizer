@@ -257,12 +257,12 @@ class _PantryState extends State<Pantry> {
               Text(PantryLabelField.claims.title, style: Theme.of(context).textTheme.titleSmall),
               SelectableText(claims),
             ],
-            if (website[PantryLabelField.claims] case final warnings?) ...[
+            if (website[PantryLabelField.claims] case final websiteClaims?) ...[
               const SizedBox(height: 8),
-              Text('Warnings from manufacturer website', style: Theme.of(context).textTheme.titleSmall),
-              SelectableText(warnings),
+              Text('Claims and warnings from manufacturer website', style: Theme.of(context).textTheme.titleSmall),
+              SelectableText(websiteClaims),
             ],
-            if (website.isNotEmpty) _ManufacturerWarnings(item: item, watched: watched),
+            if (website.isNotEmpty) _ManufacturerDietaryEvidence(item: item, watched: watched),
           ],
         )),
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
@@ -395,7 +395,7 @@ class _PantryState extends State<Pantry> {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               DietaryBadges(checks: _labelChecks(watched, item.printedLabel)),
-              _ManufacturerWarnings(item: item, watched: watched),
+              _ManufacturerDietaryEvidence(item: item, watched: watched),
               TextButton.icon(
                 onPressed: _removing ? null : () => _showPackageFacts(item),
                 icon: const Icon(Icons.fact_check_outlined),
@@ -420,10 +420,10 @@ Iterable<DietaryCheck> _labelChecks(
     ),
 ];
 
-// Website warnings are supplementary; they never clear a package warning
-// or supply a free-from badge.
-class _ManufacturerWarnings extends StatelessWidget {
-  const _ManufacturerWarnings({required this.item, required this.watched});
+// Website evidence is supplementary. Only the reviewed printed label
+// supplies the green free-from badge.
+class _ManufacturerDietaryEvidence extends StatelessWidget {
+  const _ManufacturerDietaryEvidence({required this.item, required this.watched});
 
   final PantryItem item;
   final Set<DietaryWatch> watched;
@@ -433,15 +433,23 @@ class _ManufacturerWarnings extends StatelessWidget {
     if (item.manufacturerLabel.isEmpty) {
       return const SizedBox.shrink();
     }
-    final warnings = _labelChecks(watched, item.manufacturerLabel)
-        .where((check) => switch (check.status) {
+    final websiteChecks = _labelChecks(watched, item.manufacturerLabel);
+    final packageGluten = _labelChecks(
+      {DietaryWatch.gluten}, item.printedLabel,
+    ).single.status;
+    final websiteGlutenFree =
+        packageGluten == DietaryStatus.unknown &&
+        websiteChecks.any((check) =>
+            check.category == DietaryWatch.gluten &&
+            check.status == DietaryStatus.printedFree);
+    final warnings = websiteChecks.where((check) => switch (check.status) {
           DietaryStatus.ingredient ||
           DietaryStatus.conflict ||
           DietaryStatus.advisory => true,
           _ => false,
         })
         .toList();
-    if (warnings.isEmpty) {
+    if (warnings.isEmpty && !websiteGlutenFree) {
       return const SizedBox.shrink();
     }
     return Padding(
@@ -449,8 +457,12 @@ class _ManufacturerWarnings extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Manufacturer website flags (check package)'),
-          DietaryBadges(checks: warnings),
+          if (websiteGlutenFree)
+            const Text('Gluten-free per manufacturer website (check package)'),
+          if (warnings.isNotEmpty) ...[
+            const Text('Manufacturer website flags (check package)'),
+            DietaryBadges(checks: warnings),
+          ],
         ],
       ),
     );

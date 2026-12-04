@@ -263,10 +263,28 @@ class PantryManufacturerImport {
     final warning = _warnings.firstMatch(ingredientText);
     final ingredients = warning == null ? ingredientText : ingredientText.substring(0, warning.start).trim();
     final warnings = warning == null ? '' : ingredientText.substring(warning.start).trim();
+    // Only an explicit certification inside this matched product's
+    // label panel counts, not its title, image, or related products.
+    final certifications = info.querySelectorAll('.info-section').where(
+      (entry) => _text(entry.querySelector('.section-label')?.text ?? '') ==
+          'Certifications',
+    );
+    final certificationContent = certifications.length == 1
+        ? certifications.single.querySelector('.section-content')
+        : null;
+    final certifiedGlutenFree = identity.item == '02435' &&
+        certificationContent != null &&
+        _text(_visibleText(certificationContent)).split(',').any(
+          (value) => value.trim().toLowerCase() == 'certified gluten-free',
+        );
+    final claims = [
+      if (certifiedGlutenFree) 'Certified Gluten-Free',
+      if (warnings.isNotEmpty) warnings,
+    ];
     final fields = {
       PantryLabelField.nutrition: lines.join('\n'),
       PantryLabelField.ingredients: ingredients,
-      if (warnings.isNotEmpty) PantryLabelField.claims: warnings,
+      if (claims.isNotEmpty) PantryLabelField.claims: claims.join('\n'),
     };
     if (ingredients.isEmpty || fields.values.any((value) => value.length > PantryPrintedLabel.maxLength)) {
       throw const FormatException('Kikkoman label text is incomplete or too long.');
