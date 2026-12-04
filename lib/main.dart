@@ -7,6 +7,7 @@ import 'local_households.dart';
 import 'local_households_page.dart';
 import 'local_recipe_copy_page.dart';
 import 'local_pantry_copy_page.dart';
+import 'recipe_transfer_page.dart';
 import 'pantry.dart';
 import 'offline_sync_demo_page.dart';
 
@@ -188,6 +189,19 @@ class _KitchenHomeState extends State<KitchenHome> {
               onTap: () => Navigator.of(context).push<void>(
                 MaterialPageRoute(
                   builder: (_) => LocalPantryCopyPage(households: households),
+                ),
+              ),
+            ),
+          ),
+          if (households.ready && selected == 4) Card(
+            child: ListTile(
+              leading: const Icon(Icons.folder_open_outlined),
+              title: const Text('Recipe transfer files'),
+              subtitle: const Text('Export or import selected recipe text between devices'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => RecipeTransferPage(households: households),
                 ),
               ),
             ),

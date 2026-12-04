@@ -1,7 +1,7 @@
-name: Android local pantry copy preview
+name: Android recipe transfer preview
 on:
   push:
-    branches: [feature/local-household-pantry-copy]
+    branches: [feature/recipe-transfer-file]
     paths:
       - '.github/workflows/android-online-lookup-preview.yml'
       - 'lib/**'
@@ -14,6 +14,7 @@ on:
       - 'test/local_households_test.dart'
       - 'test/local_recipe_copy_test.dart'
       - 'test/local_pantry_copy_test.dart'
+      - 'test/recipe_transfer_test.dart'
       - 'test/pantry_separate_panels_test.dart'
       - 'test/cloud_households_preview_test.dart'
       - 'test/offline_sync_demo_test.dart'
@@ -30,7 +31,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   preview:
-    if: github.ref == 'refs/heads/feature/local-household-pantry-copy'
+    if: github.ref == 'refs/heads/feature/recipe-transfer-file'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,20 +57,20 @@ jobs:
           source = gradle.read_text()
           old = 'applicationId = "com.recipeorganizer.recipe_organizer"'
           assert source.count(old) == 1
-          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.localpantrycopypreview"'))
+          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.recipetransferpreview"'))
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           source = manifest.read_text()
           label = 'android:label="recipe_organizer"'
           assert source.count(label) == 1
-          source = source.replace(label, 'android:label="Recipe Organizer Local Pantry Copy Preview"')
+          source = source.replace(label, 'android:label="Recipe Organizer Recipe Transfer Preview"')
           if 'android.permission.INTERNET' not in source:
               assert source.count("<application") == 1
               source = source.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application')
           manifest.write_text(source)
           PY
       - run: flutter pub get
-      - run: flutter test test/local_pantry_copy_test.dart test/local_recipe_copy_test.dart test/pantry_separate_panels_test.dart
+      - run: flutter test test/recipe_transfer_test.dart test/local_pantry_copy_test.dart test/local_recipe_copy_test.dart
       - name: Build preview APK with bounded Maven rate-limit retry
         shell: bash
         run: |
@@ -91,12 +92,12 @@ jobs:
           tool="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)/aapt"
           apk=build/app/outputs/flutter-apk/app-debug.apk
           "$tool" dump badging "$apk" > badging.txt
-          grep -F "package: name='com.recipeorganizer.recipe_organizer.localpantrycopypreview'" badging.txt
-          grep -Fx "application-label:'Recipe Organizer Local Pantry Copy Preview'" badging.txt
+          grep -F "package: name='com.recipeorganizer.recipe_organizer.recipetransferpreview'" badging.txt
+          grep -Fx "application-label:'Recipe Organizer Recipe Transfer Preview'" badging.txt
           grep -Fx "uses-permission: name='android.permission.INTERNET'" badging.txt
-          cp "$apk" RecipeOrganizer-Local-Pantry-Copy-Preview.apk
+          cp "$apk" RecipeOrganizer-Recipe-Transfer-Preview.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: android-local-pantry-copy-preview
-          path: RecipeOrganizer-Local-Pantry-Copy-Preview.apk
+          name: android-recipe-transfer-preview
+          path: RecipeOrganizer-Recipe-Transfer-Preview.apk
           if-no-files-found: error
