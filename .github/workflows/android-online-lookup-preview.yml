@@ -1,7 +1,7 @@
-name: Android manufacturer claims preview
+name: Android package claim scan preview
 on:
   push:
-    branches: [feature/manufacturer-gluten-claim]
+    branches: [feature/package-gluten-claim-scan]
     paths:
       - '.github/workflows/android-online-lookup-preview.yml'
       - 'lib/**'
@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   preview:
-    if: github.ref == 'refs/heads/feature/manufacturer-gluten-claim'
+    if: github.ref == 'refs/heads/feature/package-gluten-claim-scan'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -54,20 +54,20 @@ jobs:
           source = gradle.read_text()
           old = 'applicationId = "com.recipeorganizer.recipe_organizer"'
           assert source.count(old) == 1
-          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.manufacturerclaimspreview"'))
+          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.packageclaimscanpreview"'))
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           source = manifest.read_text()
           label = 'android:label="recipe_organizer"'
           assert source.count(label) == 1
-          source = source.replace(label, 'android:label="Recipe Organizer Manufacturer Claims Preview"')
+          source = source.replace(label, 'android:label="Recipe Organizer Package Claim Scan Preview"')
           if 'android.permission.INTERNET' not in source:
               assert source.count("<application") == 1
               source = source.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application')
           manifest.write_text(source)
           PY
       - run: flutter pub get
-      - run: flutter test test/pantry_kikkoman_import_test.dart test/pantry_label_priority_test.dart
+      - run: flutter test test/pantry_separate_panels_test.dart test/pantry_kikkoman_import_test.dart test/pantry_label_priority_test.dart
       - name: Build preview APK with bounded Maven rate-limit retry
         shell: bash
         run: |
@@ -89,12 +89,12 @@ jobs:
           tool="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)/aapt"
           apk=build/app/outputs/flutter-apk/app-debug.apk
           "$tool" dump badging "$apk" > badging.txt
-          grep -F "package: name='com.recipeorganizer.recipe_organizer.manufacturerclaimspreview'" badging.txt
-          grep -Fx "application-label:'Recipe Organizer Manufacturer Claims Preview'" badging.txt
+          grep -F "package: name='com.recipeorganizer.recipe_organizer.packageclaimscanpreview'" badging.txt
+          grep -Fx "application-label:'Recipe Organizer Package Claim Scan Preview'" badging.txt
           grep -Fx "uses-permission: name='android.permission.INTERNET'" badging.txt
-          cp "$apk" RecipeOrganizer-Manufacturer-Claims-Preview.apk
+          cp "$apk" RecipeOrganizer-Package-Claim-Scan-Preview.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: android-manufacturer-claims-preview
-          path: RecipeOrganizer-Manufacturer-Claims-Preview.apk
+          name: android-package-claim-scan-preview
+          path: RecipeOrganizer-Package-Claim-Scan-Preview.apk
           if-no-files-found: error

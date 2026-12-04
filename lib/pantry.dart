@@ -616,7 +616,10 @@ class _PantryEditorState extends State<_PantryEditor> {
       );
       if (!mounted || capture == null) return;
       final text = capture.text;
-      if (text.trim().isEmpty || text.length > 24000) {
+      final canReviewBlank =
+          panel == PantryPackagePanel.front ||
+          panel == PantryPackagePanel.claimsOnly;
+      if ((!canReviewBlank && text.trim().isEmpty) || text.length > 24000) {
         setState(() => _labelMessage = 'Could not read this panel. Try a closer photo or enter the details.');
         return;
       }
@@ -641,10 +644,6 @@ class _PantryEditorState extends State<_PantryEditor> {
         return;
       }
       final options = PantryLabelOptions.fromText(text);
-      if (options.textLines.isEmpty && options.sizes.isEmpty) {
-        setState(() => _labelMessage = 'No label text found. Try again in better light or type the details.');
-        return;
-      }
       final fields = await showDialog<PantryLabelDetails>(
         context: context, builder: (context) => PantryLabelReview(options: options),
       );

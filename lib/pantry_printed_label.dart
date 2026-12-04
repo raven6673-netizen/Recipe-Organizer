@@ -113,8 +113,43 @@ class PantryPrintedLabel {
       (_claim.hasMatch(line) && !_ingredientLimit.hasMatch(line)) ||
       DietaryCheck.isStandaloneFreeClaim(line);
 
+  static final _glutenCertification = RegExp(
+    r'^certified\s+gluten[\s‐‑–-]+free(?:\s*[®™])?(?:\s+gfco\.org)?$',
+    caseSensitive: false,
+  );
+  // Recognize the explicit claim in this exact front-label product title;
+  // never infer a claim from a brand, catalog name, or an ingredient phrase.
+  static final _hoisinFrontTitle = RegExp(
+    r'^(?:kikkoman[®™]?\s+)?(gluten[\s‐‑–-]+free)\s+hoisin\s+sauce[®™]?$',
+    caseSensitive: false,
+  );
+
+  static List<String> _normalizeGlutenLabelLayouts(List<String> lines) {
+    final result = <String>[];
+    for (var i = 0; i < lines.length; i++) {
+      String? claim;
+      var last = i;
+      for (var end = i; end < lines.length && end < i + 4; end++) {
+        final phrase = lines.sublist(i, end + 1).join(' ');
+        if (_glutenCertification.hasMatch(phrase)) {
+          claim = 'Certified Gluten-Free';
+        } else if (_hoisinFrontTitle.firstMatch(phrase) case final match?) {
+          claim = match[1];
+        } else {
+          continue;
+        }
+        last = end;
+      }
+      result.add(claim ?? lines[i]);
+      i = last;
+    }
+    return result;
+  }
+
   static String frontClaims(String text) {
-    final lines = _joinClaimQualifiers(_joinWrappedFreeClaims(_lines(text)));
+    final lines = _joinClaimQualifiers(_joinWrappedFreeClaims(
+      _normalizeGlutenLabelLayouts(_lines(text)),
+    ));
     final selected = <String>[];
     final wrapped = RegExp(r'^(?:may (?:also )?contain|contains?|allergens?)\s*:?$',
         caseSensitive: false);

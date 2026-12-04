@@ -143,6 +143,13 @@ class _PantryLabelReviewState extends State<PantryLabelReview> {
   String? _name, _brand;
   var _useClaims = false;
   late String? _size = widget.options.printedSize;
+  late final _claims = TextEditingController(text: widget.options.claimText);
+
+  @override
+  void dispose() {
+    _claims.dispose();
+    super.dispose();
+  }
 
   Widget _picker(String label, String? value, Iterable<String> options,
       ValueChanged<String?> changed) {
@@ -165,7 +172,9 @@ class _PantryLabelReviewState extends State<PantryLabelReview> {
     );
   }
 
-  bool get _hasSelection => _useClaims || [_name, _brand, _size].any((value) => value?.isNotEmpty == true);
+  bool get _hasSelection =>
+      (_useClaims && _claims.text.trim().isNotEmpty) ||
+      [_name, _brand, _size].any((value) => value?.isNotEmpty == true);
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -182,13 +191,23 @@ class _PantryLabelReviewState extends State<PantryLabelReview> {
         _picker('Printed product name', _name, widget.options.textLines, (value) {
           setState(() => _name = value);
         }),
-        if (widget.options.claimText.isNotEmpty)
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Keep printed claim text'),
-            subtitle: Text(widget.options.claimText),
-            value: _useClaims,
-            onChanged: (value) => setState(() => _useClaims = value ?? false),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Keep printed claim text'),
+          subtitle: Text(widget.options.claimText.isEmpty
+              ? 'If the scan missed the claim, you can type the words on the package.'
+              : widget.options.claimText),
+          value: _useClaims,
+          onChanged: (value) => setState(() => _useClaims = value ?? false),
+        ),
+        if (_useClaims)
+          TextField(
+            controller: _claims,
+            decoration: const InputDecoration(labelText: 'Printed claim text'),
+            minLines: 1,
+            maxLines: 4,
+            maxLength: PantryPrintedLabel.maxLength,
+            onChanged: (_) => setState(() {}),
           ),
       ]),
     ),
@@ -197,7 +216,7 @@ class _PantryLabelReviewState extends State<PantryLabelReview> {
       FilledButton(
         onPressed: _hasSelection ? () => Navigator.pop(
           context, PantryLabelDetails(name: _name, brand: _brand, size: _size,
-            claims: _useClaims ? widget.options.claimText : null),
+            claims: _useClaims ? _claims.text.trim() : null),
         ) : null,
         child: const Text('Use selected details'),
       ),
@@ -271,7 +290,7 @@ class _PantryPanelReviewState extends State<PantryPanelReview> {
         if (widget.panel == PantryPackagePanel.ingredientsOnly)
           const Text('If the Ingredients heading was missed, expand the scan text below and copy only the ingredients you can verify.'),
         if (widget.panel == PantryPackagePanel.claimsOnly)
-          const Text('Only keep claims and warnings you can verify on the package.'),
+          const Text('If the scan missed a claim, type the exact wording you can see on the package.'),
         if (widget.panel == PantryPackagePanel.nutrition)
           const Text('OCR can misread numbers and warnings. Check the package itself for allergy decisions.'),
         for (final field in _fields) ...[
