@@ -20,5 +20,5 @@ Future<ConnectionTask<Socket>> startRecipeHttpsConnection(
     }
   }
 
-  return ConnectionTask<Socket>.fromSocket(upgrade(), tcp.cancel);
+  return ConnectionTask.fromSocket(upgrade(), tcp.cancel);
 }

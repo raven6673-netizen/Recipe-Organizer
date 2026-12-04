@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import '../lib/recipe_https_connection.dart';
+import 'package:recipe_organizer/recipe_https_connection.dart';
 
 Future<void> main(List<String> args) async {
   final serverContext = SecurityContext()
