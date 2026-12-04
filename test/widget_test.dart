@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:recipe_organizer/main.dart';
+import 'package:recipe_organizer/recipe_theme.dart';
 
 void main() {
   setUp(() { RecipeStore.testDatabase = RecipeDatabase(sqlite3.openInMemory()); });
@@ -133,6 +134,51 @@ void main() {
     final action = find.widgetWithText(TextButton, 'Import transcription for these scans');
     expect(action, findsOneWidget);
     expect(tester.widget<TextButton>(action).onPressed, isNotNull);
+  });
+
+  test('Ten distinct palettes keep text readable in light and dark modes', () {
+    double contrast(Color first, Color second) {
+      final a = first.computeLuminance() + .05;
+      final b = second.computeLuminance() + .05;
+      return a > b ? a / b : b / a;
+    }
+
+    expect(RecipeTheme.values, hasLength(10));
+    for (final brightness in Brightness.values) {
+      final schemes = RecipeTheme.values.map((palette) => palette.colors(brightness)).toList();
+      expect(schemes.map((scheme) => scheme.primary).toSet(), hasLength(10));
+      for (final scheme in schemes) {
+        expect(scheme.brightness, brightness);
+        expect(contrast(scheme.onSurface, scheme.surface), greaterThanOrEqualTo(4.5));
+        expect(contrast(scheme.onPrimary, scheme.primary), greaterThanOrEqualTo(4.5));
+      }
+    }
+  });
+
+  testWidgets('Appearance restores the chosen palette and brightness when reopened', (tester) async {
+    await tester.pumpWidget(const RecipeOrganizer());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Appearance'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Color themes'));
+    await tester.pumpAndSettle();
+    final last = find.text('Espresso');
+    await tester.ensureVisible(last);
+    await tester.pumpAndSettle();
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Appearance'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dark theme'));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const RecipeOrganizer());
+    await tester.pumpAndSettle();
+    final material = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(material.themeMode, ThemeMode.dark);
+    expect(material.theme!.colorScheme, RecipeTheme.espresso.colors(Brightness.light));
+    expect(material.darkTheme!.colorScheme, RecipeTheme.espresso.colors(Brightness.dark));
   });
 
   testWidgets('Appearance menu switches to dark theme', (tester) async {

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'cloud_households_page.dart';
 import 'cookbook.dart';
 import 'continue_cooking.dart';
@@ -12,6 +13,7 @@ import 'recipe_transfer_page.dart';
 import 'pantry_transfer_page.dart';
 import 'meal_planner.dart';
 import 'pantry.dart';
+import 'recipe_theme.dart';
 import 'offline_sync_demo_page.dart';
 
 void main() => runApp(const RecipeOrganizer());
@@ -23,11 +25,63 @@ class RecipeOrganizer extends StatefulWidget {
 }
 
 class _RecipeOrganizerState extends State<RecipeOrganizer> {
+  static const _modeKey = 'appearance.mode';
+  static const _paletteKey = 'appearance.palette';
+  late final _preferences = SharedPreferences.getInstance();
   ThemeMode mode = ThemeMode.system;
+  RecipeTheme palette = RecipeTheme.sageLinen;
+  bool _modeChanged = false;
+  bool _paletteChanged = false;
   final households = LocalHouseholds();
   DietaryPreferences dietary = DietaryPreferences();
   int dietaryHousehold = 0;
   bool opened = false;
+
+  Future<void> _loadAppearance() async {
+    try {
+      final preferences = await _preferences;
+      if (!mounted) return;
+      final savedMode = preferences.get(_modeKey);
+      final savedPalette = preferences.get(_paletteKey);
+      setState(() {
+        if (!_modeChanged) {
+          mode = ThemeMode.values.firstWhere(
+            (candidate) => candidate.name == savedMode,
+            orElse: () => ThemeMode.system,
+          );
+        }
+        if (!_paletteChanged) {
+          palette = RecipeTheme.values.firstWhere(
+            (candidate) => candidate.name == savedPalette,
+            orElse: () => RecipeTheme.sageLinen,
+          );
+        }
+      });
+    } catch (error) {
+      debugPrint('Could not load appearance preferences: $error');
+    }
+  }
+
+  Future<void> _saveAppearance(String key, String value) async {
+    try {
+      final preferences = await _preferences;
+      await preferences.setString(key, value);
+    } catch (error) {
+      debugPrint('Could not save appearance preferences: $error');
+    }
+  }
+
+  void _changeMode(ThemeMode value) {
+    _modeChanged = true;
+    setState(() => mode = value);
+    _saveAppearance(_modeKey, value.name);
+  }
+
+  void _changePalette(RecipeTheme value) {
+    _paletteChanged = true;
+    setState(() => palette = value);
+    _saveAppearance(_paletteKey, value.name);
+  }
 
   void _householdsChanged() {
     final id = households.active.id;
@@ -47,6 +101,7 @@ class _RecipeOrganizerState extends State<RecipeOrganizer> {
     super.initState();
     households.addListener(_householdsChanged);
     households.load();
+    _loadAppearance();
   }
 
   @override
@@ -61,12 +116,14 @@ class _RecipeOrganizerState extends State<RecipeOrganizer> {
     title: 'Recipe Organizer',
     builder: (_, child) => DietaryScope(preferences: dietary, child: child!),
     themeMode: mode,
-    theme: ThemeData(useMaterial3: true, colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF42654B), surface: const Color(0xFFFAF7F0))),
-    darkTheme: ThemeData(useMaterial3: true, colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFB5C9A8), brightness: Brightness.dark)),
+    theme: palette.theme(Brightness.light),
+    darkTheme: palette.theme(Brightness.dark),
     home: KitchenHome(
       mode: mode,
       households: households,
-      onTheme: (value) => setState(() => mode = value),
+      onTheme: _changeMode,
+      palette: palette,
+      onPalette: _changePalette,
     ),
   );
 }
@@ -76,13 +133,28 @@ class KitchenHome extends StatefulWidget {
     super.key,
     required this.mode,
     required this.onTheme,
+    required this.palette,
+    required this.onPalette,
     required this.households,
   });
   final LocalHouseholds households;
   final ThemeMode mode;
   final ValueChanged<ThemeMode> onTheme;
+  final RecipeTheme palette;
+  final ValueChanged<RecipeTheme> onPalette;
   @override
   State<KitchenHome> createState() => _KitchenHomeState();
+}
+
+enum _AppearanceChoice {
+  system('System theme', ThemeMode.system),
+  light('Light theme', ThemeMode.light),
+  dark('Dark theme', ThemeMode.dark),
+  palette('Color themes');
+
+  const _AppearanceChoice(this.label, [this.mode]);
+  final String label;
+  final ThemeMode? mode;
 }
 
 class _KitchenHomeState extends State<KitchenHome> {
@@ -283,15 +355,24 @@ class _KitchenHomeState extends State<KitchenHome> {
           icon: const Icon(Icons.tune),
           onPressed: households.ready ? () => DietaryScope.open(context) : null,
         ),
-        PopupMenuButton<ThemeMode>(
+        PopupMenuButton<_AppearanceChoice>(
           tooltip: 'Appearance',
-          initialValue: widget.mode,
-          onSelected: widget.onTheme,
+          initialValue: _AppearanceChoice.values.firstWhere((choice) => choice.mode == widget.mode),
+          onSelected: (choice) async {
+            final mode = choice.mode;
+            if (mode != null) {
+              widget.onTheme(mode);
+              return;
+            }
+            final palette = await chooseRecipeTheme(context, widget.palette);
+            if (mounted && palette != null) widget.onPalette(palette);
+          },
           icon: const Icon(Icons.palette_outlined),
-          itemBuilder: (context) => const [
-            PopupMenuItem(value: ThemeMode.system, child: Text('System theme')),
-            PopupMenuItem(value: ThemeMode.light, child: Text('Light theme')),
-            PopupMenuItem(value: ThemeMode.dark, child: Text('Dark theme')),
+          itemBuilder: (context) => [
+            for (final choice in _AppearanceChoice.values) ...[
+              if (choice.mode == null) const PopupMenuDivider(),
+              PopupMenuItem(value: choice, child: Text(choice.label)),
+            ],
           ],
         ),
       ]),
