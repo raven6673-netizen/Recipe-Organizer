@@ -109,7 +109,10 @@ class PantryTransferStore {
         unavailable++;
       }
     }
-    return (products: List.unmodifiable(eligible), unavailable: unavailable);
+    return (
+      products: List<PantryCopyProduct>.unmodifiable(eligible),
+      unavailable: unavailable,
+    );
   }
 
   Future<Uint8List> prepareExport(
