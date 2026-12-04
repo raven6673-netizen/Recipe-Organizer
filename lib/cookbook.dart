@@ -16,6 +16,8 @@ import 'recipe_database.dart';
 import 'recipe_cook_estimate.dart';
 import 'recipe_cook_page.dart';
 import 'ingredient.dart';
+import 'pantry_database.dart';
+import 'pantry_recipe_match.dart';
 import 'recipe_pdf.dart';
 import 'recipe_pdf_reading_order.dart';
 import 'recipe_pdf_text_layer.dart';
@@ -194,8 +196,8 @@ class _CookbookState extends State<Cookbook> {
       if (!exists) updated,
     ]);
   }
-  void _openCard(Recipe recipe) {
-    Navigator.of(context).push(MaterialPageRoute<void>(
+  Future<void> _openCard(Recipe recipe) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => RecipeCardPage(recipe: recipe, save: _saveRecipe,
           cookingDatabase: store.database),
     ));
@@ -229,6 +231,15 @@ class _CookbookState extends State<Cookbook> {
     final visible = recipes.where((r) => (!favoritesOnly || r.favorite) && (r.title.toLowerCase().contains(query.toLowerCase()) || r.ingredients.any((i) => i.toLowerCase().contains(query.toLowerCase()))));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       FilledButton.icon(onPressed: busy ? null : () => edit(), icon: const Icon(Icons.add), label: const Text('New recipe')),
+      OutlinedButton.icon(
+        onPressed: busy ? null : () => Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => _CookFromPantryPage(
+            householdId: widget.householdId, recipes: () => recipes, openRecipe: _openCard,
+          )),
+        ),
+        icon: const Icon(Icons.kitchen_outlined),
+        label: const Text('Cook from pantry'),
+      ),
       TextButton(onPressed: busy ? null : recover, child: const Text('Recently deleted')),
       const SizedBox(height: 16),
       TextField(decoration: const InputDecoration(labelText: 'Search recipes', prefixIcon: Icon(Icons.search)), onChanged: (v) => setState(() => query = v)),
@@ -252,6 +263,122 @@ class _CookbookState extends State<Cookbook> {
       )),
     ]);
   }
+}
+
+class _PantrySuggestion {
+  _PantrySuggestion(this.recipe, this.ingredients)
+      : onHand = ingredients.where((item) => item.status == PantryIngredientStatus.onHand).length,
+        missing = ingredients.where((item) => item.status == PantryIngredientStatus.missing).length;
+
+  final Recipe recipe;
+  final List<PantryIngredientMatch> ingredients;
+  final int onHand, missing;
+
+  bool get ready => onHand == ingredients.length;
+  double get coverage => onHand / ingredients.length;
+}
+
+class _CookFromPantryPage extends StatefulWidget {
+  const _CookFromPantryPage({
+    required this.householdId, required this.recipes, required this.openRecipe,
+  });
+
+  final int householdId;
+  final List<Recipe> Function() recipes;
+  final Future<void> Function(Recipe) openRecipe;
+
+  @override
+  State<_CookFromPantryPage> createState() => _CookFromPantryPageState();
+}
+
+class _CookFromPantryPageState extends State<_CookFromPantryPage> {
+  late var _suggestions = _load();
+
+  Future<List<_PantrySuggestion>> _load() async {
+    final pantry = await PantryStore.open(householdId: widget.householdId);
+    final matcher = PantryRecipeMatcher(pantry.load(), DateTime.now());
+    final results = [
+      for (final recipe in widget.recipes())
+        _PantrySuggestion(recipe, matcher.match(recipe.ingredients)),
+    ].where((result) => result.missing < result.ingredients.length).toList();
+    results.sort((a, b) {
+      final coverage = b.coverage.compareTo(a.coverage);
+      if (coverage != 0) return coverage;
+      final missing = a.missing.compareTo(b.missing);
+      return missing != 0 ? missing : a.recipe.title.compareTo(b.recipe.title);
+    });
+    return results;
+  }
+
+  String _statusLabel(PantryIngredientStatus status) => switch (status) {
+    PantryIngredientStatus.onHand => 'On hand',
+    PantryIngredientStatus.checkAmount => 'Check amount',
+    PantryIngredientStatus.needMore => 'Need more',
+    PantryIngredientStatus.missing => 'Missing',
+  };
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Cook from pantry')),
+    body: SafeArea(
+      child: FutureBuilder<List<_PantrySuggestion>>(
+        future: _suggestions,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Could not load your pantry.'),
+                TextButton(
+                  onPressed: () => setState(() => _suggestions = _load()),
+                  child: const Text('Retry'),
+                ),
+              ],
+            ));
+          }
+          final suggestions = snapshot.data;
+          if (suggestions == null) return const Center(child: CircularProgressIndicator());
+          if (suggestions.isEmpty) {
+            return const Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('No saved recipes match the ingredients in this pantry yet.'),
+            );
+          }
+          return ListView.builder(
+            padding: const EdgeInsets.all(16),
+            itemCount: suggestions.length,
+            itemBuilder: (context, index) {
+              final match = suggestions[index];
+              final watches = DietaryScope.selection(context);
+              return Card(child: ExpansionTile(
+                title: Text(match.recipe.title),
+                subtitle: Text(match.ready
+                    ? 'All ingredients on hand'
+                    : '${match.onHand} of ${match.ingredients.length} ingredients on hand'),
+                children: [
+                  if (watches.isNotEmpty)
+                    DietaryBadges(checks: _recipeChecks(watches, match.recipe)
+                        .where((check) => check.status != DietaryStatus.unknown)),
+                  for (final ingredient in match.ingredients)
+                    ListTile(
+                      title: Text(ingredient.ingredient),
+                      subtitle: Text(_statusLabel(ingredient.status)),
+                    ),
+                  TextButton(
+                    onPressed: () async {
+                      await widget.openRecipe(match.recipe);
+                      if (mounted) setState(() => _suggestions = _load());
+                    },
+                    child: const Text('Open recipe'),
+                  ),
+                ],
+              ));
+            },
+          );
+        },
+      ),
+    ),
+  );
 }
 
 Iterable<DietaryCheck> _recipeChecks(Set<DietaryWatch> watches, Recipe recipe) =>
