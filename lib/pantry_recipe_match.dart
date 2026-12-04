@@ -91,8 +91,9 @@ class PantryRecipeMatcher {
     if (RegExp(r'(?:tomatoes|potatoes|ches|shes|xes|zzes)$').hasMatch(name)) {
       return name.substring(0, name.length - 2);
     }
-    if (name.endsWith('berries'))
+    if (name.endsWith('berries')) {
       return '${name.substring(0, name.length - 3)}y';
+    }
     if (name.length > 3 &&
         name.endsWith('s') &&
         !name.endsWith('molasses') &&
