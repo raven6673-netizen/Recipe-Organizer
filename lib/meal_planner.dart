@@ -25,7 +25,7 @@ class _MealPlannerState extends State<MealPlanner> {
   DateTime _now() => widget.today?.call() ?? DateTime.now();
   late DateTime _monday = mealWeekStart(_now());
   late Future<MealWeek> _week = _store.week(_monday);
-  bool _saving = false;
+  bool _saving = false, _reviewingCopy = false;
 
   void _showWeek(DateTime start) {
     if (_saving) return;
@@ -38,7 +38,10 @@ class _MealPlannerState extends State<MealPlanner> {
   Future<void> _reusePreviousWeek() async {
     if (_saving) return;
     final destination = _monday;
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _reviewingCopy = true;
+    });
     try {
       final preview = await _store.previewPreviousWeek(destination);
       if (!mounted) return;
@@ -82,6 +85,7 @@ class _MealPlannerState extends State<MealPlanner> {
         ),
       );
       if (!mounted || confirmed != true) return;
+      setState(() => _reviewingCopy = false);
       final added = await _store.copyPreviousWeek(destination, preview.meals);
       if (!mounted) return;
       final skipped = preview.meals.length - added;
@@ -99,6 +103,7 @@ class _MealPlannerState extends State<MealPlanner> {
       if (mounted) {
         setState(() {
           _saving = false;
+          _reviewingCopy = false;
           _week = _store.week(_monday);
         });
       }
@@ -215,7 +220,7 @@ class _MealPlannerState extends State<MealPlanner> {
             onPressed: _saving ? null : _reusePreviousWeek,
           ),
         ),
-        if (_saving) const LinearProgressIndicator(),
+        if (_saving && !_reviewingCopy) const LinearProgressIndicator(),
         FutureBuilder<MealWeek>(
           future: _week,
           builder: (context, snapshot) {
