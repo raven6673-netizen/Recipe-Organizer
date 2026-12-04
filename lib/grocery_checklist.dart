@@ -23,6 +23,21 @@ typedef GroceryWeek = ({
   int mealsWithoutIngredients,
 });
 
+/// Plain text for pasting: no recipe names, household details, or checkmarks.
+String remainingGroceryText(GroceryWeek week) {
+  final controls = RegExp(r'[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]+');
+  final spaces = RegExp(r'\s+');
+  String oneLine(String text) => text.replaceAll(controls, ' ').replaceAll(spaces, ' ').trim();
+  final items = <String>[
+    for (final item in week.extras)
+      if (!item.checked) oneLine(item.text),
+    for (final item in week.lines)
+      if (!item.checked && oneLine(item.text).isNotEmpty)
+        '${oneLine(item.text)}${item.uses > 1 ? ' (${item.uses} uses)' : ''}',
+  ];
+  return items.where((item) => item.isNotEmpty).map((item) => '• $item').join('\n');
+}
+
 class _LineGroup {
   _LineGroup(this.text);
   final String text;

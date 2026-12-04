@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'grocery_checklist.dart';
 
@@ -16,6 +17,27 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
   bool _busy = false;
 
   void _reload() => setState(() => _items = widget.store.load(widget.monday));
+
+  Future<void> _copyRemaining(String text) async {
+    if (_busy || text.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Remaining groceries copied.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Couldn’t copy groceries to the clipboard.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _addManual() async {
     final text = await showDialog<String>(
@@ -79,6 +101,8 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
         future: _items,
         builder: (context, snapshot) {
           final result = snapshot.data;
+          final copyText = result == null || snapshot.connectionState != ConnectionState.done
+              ? '' : remainingGroceryText(result);
           return ListView(
             padding: const EdgeInsets.all(20),
             children: [
@@ -99,6 +123,11 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
                     onPressed: _busy ? null : _addRestock,
                     icon: const Icon(Icons.inventory_2_outlined),
                     label: const Text('Pick from pantry'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _busy || copyText.isEmpty ? null : () => _copyRemaining(copyText),
+                    icon: const Icon(Icons.copy_outlined),
+                    label: const Text('Copy remaining groceries'),
                   ),
                 ],
               ),

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recipe_organizer/cookbook.dart';
 import 'package:recipe_organizer/grocery_checklist.dart';
+import 'package:recipe_organizer/grocery_checklist_page.dart';
 import 'package:recipe_organizer/meal_plan.dart';
 import 'package:recipe_organizer/meal_planner.dart';
 import 'package:recipe_organizer/recipe_database.dart';
@@ -65,6 +67,58 @@ void main() {
     final changed = (await list.load(monday)).lines.first;
     expect(changed.text, '3 cups beans');
     expect(changed.checked, isFalse);
+  });
+
+  test('plain text includes remaining groceries, not recipe names or checked items', () {
+    final text = remainingGroceryText((
+      extras: [
+        (id: 1, text: 'Olive oil', fromPantry: true, checked: false),
+        (id: 2, text: 'Soap', fromPantry: false, checked: true),
+      ],
+      lines: [
+        (key: 'a', text: '1 cup\n beans', uses: 2, recipes: ['Private recipe title'], checked: false),
+        (key: 'b', text: 'Salt', uses: 1, recipes: [], checked: true),
+      ],
+      unavailableMeals: 1,
+      mealsWithoutIngredients: 1,
+    ));
+    expect(text, '• Olive oil\n• 1 cup beans (2 uses)');
+  });
+
+  testWidgets('copies unchecked items from the open week without changing checkmarks', (tester) async {
+    final db = cookbook()..put(soup.toJson());
+    final meals = MealPlanStore(database: db);
+    final list = GroceryChecklistStore(meals);
+    await meals.assign(monday, MealSlot.dinner, soup.id);
+    await list.addManual(monday, 'Dish soap');
+    await list.addManual(monday, 'Olive oil');
+    await list.addManual(monday.add(const Duration(days: 7)), 'Next week only');
+    final original = await list.load(monday);
+    await list.mark(monday, original.lines.first.key, true);
+    await list.checkExtra(monday, original.extras.last.id, true);
+
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final copied = <String>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(MaterialApp(home: GroceryChecklistPage(monday: monday, store: list)));
+    await tester.pumpAndSettle();
+    expect(copied, isEmpty);
+    final copy = find.text('Copy remaining groceries');
+    await tester.ensureVisible(copy);
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(copied, ['• Dish soap\n• Salt to taste']);
+    expect(find.text('Remaining groceries copied.'), findsOneWidget);
+    final after = await list.load(monday);
+    expect(after.lines.first.checked, isTrue);
+    expect(after.extras.first.checked, isFalse);
+    expect(after.extras.last.checked, isTrue);
   });
 
   testWidgets('opens the viewed week from Planner and remembers checkmarks on reopen', (tester) async {
