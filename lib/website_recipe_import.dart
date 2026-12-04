@@ -2,18 +2,46 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:html/dom.dart' show Document;
 import 'package:html/parser.dart' as html;
 
 import 'recipe_https_connection.dart';
 
 class WebsiteRecipeDraft {
-  const WebsiteRecipeDraft(this.title, this.ingredients, this.steps, this.source);
+  const WebsiteRecipeDraft(
+    this.title, this.ingredients, this.steps, this.source, {
+    this.servings, this.prepMinutes, this.cookMinutes, this.notes = '',
+  });
+
   final String title;
   final List<String> ingredients, steps;
   final Uri source;
+  final int? servings, prepMinutes, cookMinutes;
+  final String notes;
 
-  String get reviewText =>
-      '$title\nSource: $source\n\nIngredients\n${ingredients.join('\n')}\n\nInstructions\n${steps.join('\n')}';
+  List<String> get _details => [
+    if (servings != null) 'Servings: $servings',
+    if (prepMinutes != null) 'Preparation: $prepMinutes min',
+    if (cookMinutes != null) 'Cooking: $cookMinutes min',
+  ];
+
+  String get detailsText => [
+    title,
+    'Source: $source',
+    ..._details,
+    if (notes.isNotEmpty) '\nWebsite notes\n$notes',
+  ].join('\n');
+
+  String get reviewText => [
+    title,
+    'Source: $source',
+    ..._details,
+    '\nIngredients',
+    ...ingredients,
+    '\nInstructions',
+    ...steps,
+    if (notes.isNotEmpty) '\nWebsite notes\n$notes',
+  ].join('\n');
 }
 
 class WebsiteRecipeImport {
@@ -149,7 +177,13 @@ class WebsiteRecipeImport {
         final ingredients = _ingredients(item['recipeIngredient'] ?? item['ingredients']);
         final instructions = _instructions(item['recipeInstructions'], 0).take(250).toList();
         if (name.isEmpty || ingredients.isEmpty || instructions.isEmpty) continue;
-        final draft = WebsiteRecipeDraft(name, ingredients, instructions, safeSource);
+        final draft = WebsiteRecipeDraft(
+          name, ingredients, instructions, safeSource,
+          servings: _servings(item['recipeYield']),
+          prepMinutes: _minutes(item['prepTime']),
+          cookMinutes: _minutes(item['cookTime']),
+          notes: _notes(item, page, name),
+        );
         if (draft.reviewText.length > 100000) {
           throw const FormatException('The recipe text is too long to import.');
         }
@@ -157,6 +191,58 @@ class WebsiteRecipeImport {
       }
     }
     throw const FormatException('No complete structured recipe was found. Use Import text file or enter it manually.');
+  }
+
+  static int? _servings(Object? value) {
+    final entries = value is List ? value.take(20) : [value];
+    final counts = <int>{};
+    for (final entry in entries) {
+      final text = entry is int ? '$entry' : _clean(entry);
+      final match = RegExp(r'^(?:serves\s+)?(\d{1,6})(?:\s+(?:servings?|people|persons?))?$',
+          caseSensitive: false).firstMatch(text);
+      if (match != null) counts.add(int.parse(match[1]!));
+    }
+    return counts.length == 1 && counts.single > 0 ? counts.single : null;
+  }
+
+  static int? _minutes(Object? value) {
+    if (value is! String || value.trim().endsWith('T')) return null;
+    final match = RegExp(r'^P(?:(\d{1,5})D)?(?:T(?:(\d{1,5})H)?(?:(\d{1,5})M)?(?:(\d{1,5})S)?)?$')
+        .firstMatch(value.trim());
+    if (match == null || ![1, 2, 3, 4].any((i) => match[i] != null)) return null;
+    int read(int index) => int.parse(match[index] ?? '0');
+    return read(1) * 1440 + read(2) * 60 + read(3) + (read(4) + 59) ~/ 60;
+  }
+
+  static String _notes(Map<String, dynamic> recipe, Document page, String name) {
+    final sections = <String>[];
+    final seen = <String>{};
+    void append(String label, Iterable<Object?> entries) {
+      final lines = entries.map(_clean).where((line) => line.isNotEmpty && seen.add(line)).toList();
+      if (lines.isNotEmpty) sections.add([label, ...lines].join('\n'));
+    }
+
+    for (final (field, label) in [
+      ('recipeNotes', 'Notes'),
+      ('tips', 'Tips'),
+      ('substitutions', 'Substitutions'),
+    ]) {
+      final value = recipe[field];
+      append(label, value is List ? value.take(40) : [value]);
+    }
+    final cards = page.querySelectorAll('.wprm-recipe-container').where((card) =>
+        _clean(card.querySelector('.wprm-recipe-name')?.innerHtml) == name);
+    if (cards.length == 1) {
+      final card = cards.single;
+      for (final (selector, label) in [
+        ('.wprm-recipe-notes, .recipe-notes', 'Notes'),
+        ('.wprm-recipe-tips, .recipe-tips', 'Tips'),
+        ('.wprm-recipe-substitutions, .recipe-substitutions', 'Substitutions'),
+      ]) {
+        append(label, card.querySelectorAll(selector).take(20).map((node) => node.innerHtml));
+      }
+    }
+    return sections.join('\n\n');
   }
 
   static Iterable<Map<String, dynamic>> _items(Object? item, int depth) sync* {
@@ -182,7 +268,7 @@ class WebsiteRecipeImport {
 
   static String _clean(Object? input) {
     if (input is! String || input.length > 100000) return '';
-    final body = html.parse(input.replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')).body;
+    final body = html.parse(input.replaceAll(RegExp(r'<br\s*/?>|</(?:p|div|li|ul|ol|h[1-6])\s*>', caseSensitive: false), ' ')).body;
     if (body == null) return '';
     for (final item in body.querySelectorAll('script,style,template')) {
       item.remove();

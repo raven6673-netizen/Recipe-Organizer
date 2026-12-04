@@ -888,14 +888,22 @@ class _RecipeEditorState extends State<RecipeEditor> {
     if (mounted && useTranscriptionFile) await importTextFile();
   }
   bool importingWebsite = false;
-  Future<void> importWebsite() async {
+  String? get _savedWebsite {
+    final original = widget.recipe?.originalSource ?? '';
+    final match = RegExp(r'^[^\n]+\nSource: (https://[^\s]+)', multiLine: false).firstMatch(original);
+    return match?.group(1);
+  }
+
+  Future<void> importWebsite({String? savedLink}) async {
     if (importingWebsite || recognizing || acquiringScans) return;
-    var link = '';
+    final detailsOnly = savedLink != null;
+    var link = savedLink ?? '';
     final ask = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-      title: const Text('Import from website'),
-      content: TextField(
+      title: Text(detailsOnly ? 'Import website details' : 'Import from website'),
+      content: TextFormField(
+        initialValue: link,
         keyboardType: TextInputType.url,
-        autofocus: true,
+        autofocus: !detailsOnly,
         decoration: const InputDecoration(labelText: 'Public HTTPS recipe link'),
         onChanged: (value) => link = value,
       ),
@@ -908,23 +916,35 @@ class _RecipeEditorState extends State<RecipeEditor> {
     setState(() => importingWebsite = true);
     try {
       final draft = await WebsiteRecipeImport.fetch(link);
-      final prepared = RecipeTextDraft.decodeSource(utf8.encode(draft.reviewText));
+      final prepared = RecipeTextDraft.decodeSource(utf8.encode(
+        detailsOnly ? draft.detailsText : draft.reviewText,
+      ));
       if (!mounted) return;
       final accepted = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
         title: const Text('Review website recipe'),
         content: SingleChildScrollView(child: SelectableText(
-          '$prepared\n\nUse this to replace the unsaved source text, ingredients, and instructions? The recipe is not saved until you select Save recipe.',
+          '$prepared\n\n${detailsOnly ? 'Apply the website servings, times, and notes?' : 'Use this recipe in the editor?'}'
+          ' Select Save recipe to keep the changes.',
         )),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Use recipe')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(detailsOnly ? 'Use details' : 'Use recipe')),
         ],
       ));
       if (!mounted || accepted != true) return;
-      source.text = prepared;
-      if (title.text.trim().isEmpty) title.text = draft.title;
-      ingredients.text = draft.ingredients.join('\n');
-      steps.text = draft.steps.join('\n');
+      if (!detailsOnly) {
+        source.text = prepared;
+        if (title.text.trim().isEmpty) title.text = draft.title;
+        ingredients.text = draft.ingredients.join('\n');
+        steps.text = draft.steps.join('\n');
+      }
+      if (draft.servings case final count?) servings.text = '$count';
+      if (draft.prepMinutes case final minutes?) prep.text = '$minutes';
+      if (draft.cookMinutes case final minutes?) cook.text = '$minutes';
+      final websiteNotes = 'From the recipe website\n${draft.notes}';
+      if (draft.notes.isNotEmpty && !notes.text.contains(websiteNotes)) {
+        notes.text = [if (notes.text.trim().isNotEmpty) notes.text.trim(), websiteNotes].join('\n\n');
+      }
     } on FormatException catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
@@ -1080,7 +1100,12 @@ class _RecipeEditorState extends State<RecipeEditor> {
         TextButton(onPressed: importingWebsite ? null : importTextFile, child: const Text('Import text file')),
         TextButton(onPressed: importingWebsite || recognizing || acquiringScans ? null : importWebsite,
             child: Text(importingWebsite ? 'Fetching recipe…' : 'Import from website')),
-      ],
+      ] else if (_savedWebsite case final link?)
+        TextButton(
+          onPressed: importingWebsite || recognizing || acquiringScans
+              ? null : () => importWebsite(savedLink: link),
+          child: Text(importingWebsite ? 'Fetching recipe…' : 'Import website details'),
+        ),
       if (sourcePdfBase64.isEmpty)
         TextButton(onPressed: attachPdf, child: const Text('Attach original PDF'))
       else ...[
@@ -1105,7 +1130,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
         },
       ),
       TextFormField(controller: category, decoration: const InputDecoration(labelText: 'Category')),
-      TextFormField(controller: notes, decoration: const InputDecoration(labelText: 'Personal notes'), maxLines: 4),
+      TextFormField(controller: notes, decoration: const InputDecoration(labelText: 'Notes'), maxLines: 4),
       TextFormField(controller: ingredients, decoration: const InputDecoration(labelText: 'Ingredients (one per line)'), minLines: 4, maxLines: 12),
       TextFormField(controller: steps, decoration: const InputDecoration(labelText: 'Instructions (one step per line)'), minLines: 4, maxLines: 12),
       const SizedBox(height: 24),

@@ -22,6 +22,46 @@ void main() {
     expect(draft.source.toString(), 'https://recipes.example/bread');
   });
 
+  test('imports servings, times, and notes from the matching recipe card', () {
+    const document = '''
+<script type="application/ld+json">
+{"@type":"Recipe","name":"Test Bread","recipeIngredient":["flour"],
+"recipeInstructions":"Mix and bake.","recipeYield":["4","4 servings"],
+"prepTime":"PT5M","cookTime":"PT1H10M","totalTime":"PT2H",
+"tips":["Let it cool."],"substitutions":"Use whole wheat flour."}
+</script>
+<div class="wprm-recipe-container">
+  <h2 class="wprm-recipe-name">Another Bread</h2>
+  <div class="wprm-recipe-notes">Unrelated note.</div>
+</div>
+<div class="wprm-recipe-container">
+  <h2 class="wprm-recipe-name">Test Bread</h2>
+  <div class="wprm-recipe-notes"><p>Toast before serving.</p><p>Freeze leftovers.</p></div>
+  <div class="recipe-tips">Let it cool.</div>
+</div>''';
+    final draft = WebsiteRecipeImport.parse(document, Uri.parse('https://example.com'));
+    expect(draft.servings, 4);
+    expect(draft.prepMinutes, 5);
+    expect(draft.cookMinutes, 70);
+    expect(draft.notes, 'Tips\nLet it cool.\n\nSubstitutions\nUse whole wheat flour.'
+        '\n\nNotes\nToast before serving. Freeze leftovers.');
+    expect(draft.reviewText, contains('Servings: 4\nPreparation: 5 min\nCooking: 70 min'));
+    expect(draft.reviewText, contains('Website notes\nTips'));
+  });
+
+  test('leaves weight yields and unspecified times out of serving and time fields', () {
+    const document = '''
+<script type="application/ld+json">
+{"@type":"Recipe","name":"Butter","recipeIngredient":["cream"],"recipeInstructions":"Churn.",
+"recipeYield":"12 ounces","totalTime":"PT30M","prepTime":"PT0M"}
+</script>''';
+    final draft = WebsiteRecipeImport.parse(document, Uri.parse('https://example.com'));
+    expect(draft.servings, isNull);
+    expect(draft.prepMinutes, 0);
+    expect(draft.cookMinutes, isNull);
+    expect(draft.notes, isEmpty);
+  });
+
   test('rejects missing ingredients rather than inventing a recipe', () {
     const incomplete = '''
 <script type="application/ld+json">
