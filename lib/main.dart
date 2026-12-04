@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'cloud_households_page.dart';
 import 'cookbook.dart';
+import 'continue_cooking.dart';
 import 'dietary_preferences.dart';
 import 'household_share_review.dart';
 import 'local_households.dart';
@@ -236,6 +237,8 @@ class _KitchenHomeState extends State<KitchenHome> {
               ),
             ),
           ),
+          if (households.ready && selected == 0)
+            ContinueCooking(key: ValueKey(id), householdId: id),
           if (selected == 0) ...[
             Card(color: theme.colorScheme.primaryContainer, child: Padding(
               padding: const EdgeInsets.all(24),

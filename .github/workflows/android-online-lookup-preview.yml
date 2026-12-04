@@ -1,7 +1,7 @@
-name: Android cooking progress preview
+name: Android continue cooking preview
 on:
   push:
-    branches: [feature/cooking-progress]
+    branches: [feature/continue-cooking-home]
     paths:
       - '.github/workflows/android-online-lookup-preview.yml'
       - 'lib/**'
@@ -22,6 +22,7 @@ on:
       - 'test/cooking_mode_test.dart'
       - 'test/cooking_timer_test.dart'
       - 'test/cooking_progress_test.dart'
+      - 'test/continue_cooking_test.dart'
       - 'test/pantry_separate_panels_test.dart'
       - 'test/cloud_households_preview_test.dart'
       - 'test/offline_sync_demo_test.dart'
@@ -38,7 +39,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   preview:
-    if: github.ref == 'refs/heads/feature/cooking-progress'
+    if: github.ref == 'refs/heads/feature/continue-cooking-home'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,20 +65,20 @@ jobs:
           source = gradle.read_text()
           old = 'applicationId = "com.recipeorganizer.recipe_organizer"'
           assert source.count(old) == 1
-          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.cookingprogresspreview"'))
+          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.continuecookingpreview"'))
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           source = manifest.read_text()
           label = 'android:label="recipe_organizer"'
           assert source.count(label) == 1
-          source = source.replace(label, 'android:label="Recipe Organizer Cooking Progress Preview"')
+          source = source.replace(label, 'android:label="Recipe Organizer Continue Cooking Preview"')
           if 'android.permission.INTERNET' not in source:
               assert source.count("<application") == 1
               source = source.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application')
           manifest.write_text(source)
           PY
       - run: flutter pub get
-      - run: flutter test test/cooking_progress_test.dart test/cooking_timer_test.dart test/cooking_mode_test.dart test/recipe_cook_estimate_test.dart
+      - run: flutter test test/continue_cooking_test.dart test/cooking_progress_test.dart test/cooking_timer_test.dart test/cooking_mode_test.dart test/recipe_cook_estimate_test.dart
       - name: Build preview APK with bounded Maven rate-limit retry
         shell: bash
         run: |
@@ -99,12 +100,12 @@ jobs:
           tool="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)/aapt"
           apk=build/app/outputs/flutter-apk/app-debug.apk
           "$tool" dump badging "$apk" > badging.txt
-          grep -F "package: name='com.recipeorganizer.recipe_organizer.cookingprogresspreview'" badging.txt
-          grep -Fx "application-label:'Recipe Organizer Cooking Progress Preview'" badging.txt
+          grep -F "package: name='com.recipeorganizer.recipe_organizer.continuecookingpreview'" badging.txt
+          grep -Fx "application-label:'Recipe Organizer Continue Cooking Preview'" badging.txt
           grep -Fx "uses-permission: name='android.permission.INTERNET'" badging.txt
-          cp "$apk" RecipeOrganizer-Cooking-Progress-Preview.apk
+          cp "$apk" RecipeOrganizer-Continue-Cooking-Preview.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: android-cooking-progress-preview
-          path: RecipeOrganizer-Cooking-Progress-Preview.apk
+          name: android-continue-cooking-preview
+          path: RecipeOrganizer-Continue-Cooking-Preview.apk
           if-no-files-found: error

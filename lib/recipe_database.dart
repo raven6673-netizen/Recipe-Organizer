@@ -3,6 +3,8 @@ import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'ingredient.dart';
 
+typedef CookingBookmark = ({String recipeId, String title, int step, int totalSteps});
+
 class RecipeDatabase {
   RecipeDatabase(this.db) {
     db.execute('PRAGMA foreign_keys = ON');
@@ -84,6 +86,39 @@ class RecipeDatabase {
         AND p.step_index>0 AND p.step_index<?
     ''', [id, revision, stepCount]);
     return rows.isEmpty ? null : rows.single['step_index'] as int;
+  }
+
+  /// Read text only for recipes that have a saved position. Attachments and
+  /// full recipe records are not loaded into the Home screen.
+  List<CookingBookmark> cookingBookmarks() {
+    final bookmarks = <CookingBookmark>[];
+    for (final row in db.select(r'''
+      SELECT r.id, json_extract(r.payload, '$.title') AS title,
+             json_extract(r.payload, '$.ingredients') AS ingredients,
+             json_extract(r.payload, '$.steps') AS steps,
+             p.revision, p.step_index
+      FROM cooking_progress p JOIN recipes r ON r.id=p.recipe_id
+      WHERE r.deleted_at IS NULL
+      ORDER BY title COLLATE NOCASE, r.id
+    ''')) {
+      final title = row['title'];
+      final ingredientsJson = row['ingredients'];
+      final stepsJson = row['steps'];
+      if (title is! String || ingredientsJson is! String || stepsJson is! String) {
+        continue;
+      }
+      final ingredients = jsonDecode(ingredientsJson);
+      final steps = jsonDecode(stepsJson);
+      if (ingredients is! List || steps is! List) continue;
+      final count = steps.whereType<String>().where((s) => s.trim().isNotEmpty).length;
+      final step = row['step_index'] as int;
+      if (step <= 0 || step >= count ||
+          row['revision'] != cookingRevision(ingredients, steps)) {
+        continue;
+      }
+      bookmarks.add((recipeId: row['id'] as String, title: title, step: step, totalSteps: count));
+    }
+    return bookmarks;
   }
 
   /// Returns false if the open card is stale. Never writes the recipe payload.
