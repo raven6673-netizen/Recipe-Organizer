@@ -55,7 +55,9 @@ class _MealPlannerState extends State<MealPlanner> {
         if (!mounted) return;
         if (recipe == null) throw StateError('The scheduled recipe was deleted.');
         await Navigator.of(context).push<void>(
-          MaterialPageRoute(builder: (_) => RecipeCardPage(recipe: recipe)),
+          MaterialPageRoute(builder: (_) => RecipeCardPage(
+            recipe: recipe, cookingDatabase: _store.open,
+          )),
         );
       } else if (recipeId == null) {
         await _store.clear(day, slot);

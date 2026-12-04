@@ -6,17 +6,18 @@ import 'package:flutter/services.dart';
 import 'cooking_timer.dart';
 import 'recipe_cook_estimate.dart';
 
-/// A read-only cooking session. The recipe is never rewritten, and step
-/// changes apply only to this open session.
+/// A read-only cooking session. Only the step position can be saved.
 class RecipeCookPage extends StatefulWidget {
   const RecipeCookPage({
     super.key, required this.title, required this.steps, required this.ingredients,
-    this.elapsedMicros,
+    this.elapsedMicros, this.initialStep = 0, this.saveStep,
   });
 
   final String title;
   final List<String> steps, ingredients;
   final int Function()? elapsedMicros;
+  final int initialStep;
+  final bool Function(int?)? saveStep;
 
   @override
   State<RecipeCookPage> createState() => _RecipeCookPageState();
@@ -25,7 +26,8 @@ class RecipeCookPage extends StatefulWidget {
 class _RecipeCookPageState extends State<RecipeCookPage> {
   late final _steps = widget.steps.where((step) => step.trim().isNotEmpty).toList(growable: false);
   late final _ingredients = widget.ingredients.where((line) => line.trim().isNotEmpty).toList(growable: false);
-  int _step = 0;
+  late int _step = widget.initialStep >= 0 && widget.initialStep < _steps.length
+      ? widget.initialStep : 0;
   bool _confirmingExit = false;
   final _stopwatch = Stopwatch()..start();
   late final _timer = CookingCountdown(
@@ -68,9 +70,26 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
     _publishTimer();
   }
 
-  Future<void> _leaveCooking() async {
+  void _saveStep(int? step) {
+    try {
+      if (widget.saveStep?.call(step) != false) return;
+    } catch (_) {
+      // Cooking can continue even if local storage is temporarily unavailable.
+    }
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('Couldn’t save your cooking progress on this device.'),
+    ));
+  }
+
+  void _moveTo(int step) {
+    setState(() => _step = step);
+    _saveStep(step);
+  }
+
+  Future<void> _leaveCooking({bool finished = false}) async {
     if (_confirmingExit) return;
     if (!_inProgress(_timer.reading)) {
+      if (finished) _saveStep(null);
       Navigator.pop(context);
       return;
     }
@@ -94,6 +113,7 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
     );
     _confirmingExit = false;
     if (!mounted || leave != true) return;
+    if (finished) _saveStep(null);
     _timer.clear();
     _publishTimer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -282,12 +302,12 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
             ),
             if (hasSteps) ...[
               TextButton(
-                onPressed: _step == 0 ? null : () => setState(() => _step--),
+                onPressed: _step == 0 ? null : () => _moveTo(_step - 1),
                 child: const Text('Previous step'),
               ),
               FilledButton(
-                onPressed: last ? _leaveCooking
-                    : () => setState(() => _step++),
+                onPressed: last ? () => _leaveCooking(finished: true)
+                    : () => _moveTo(_step + 1),
                 child: Text(last ? 'Finish cooking' : 'Next step'),
               ),
             ],

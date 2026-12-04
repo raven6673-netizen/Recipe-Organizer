@@ -196,7 +196,8 @@ class _CookbookState extends State<Cookbook> {
   }
   void _openCard(Recipe recipe) {
     Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => RecipeCardPage(recipe: recipe, save: _saveRecipe),
+      builder: (_) => RecipeCardPage(recipe: recipe, save: _saveRecipe,
+          cookingDatabase: store.database),
     ));
   }
   Future<void> recover() async {
@@ -258,9 +259,10 @@ Iterable<DietaryCheck> _recipeChecks(Set<DietaryWatch> watches, Recipe recipe) =
 
 /// A read-only card for cooking. Editing is a separate, explicit action.
 class RecipeCardPage extends StatefulWidget {
-  const RecipeCardPage({super.key, required this.recipe, this.save});
+  const RecipeCardPage({super.key, required this.recipe, this.save, this.cookingDatabase});
   final Recipe recipe;
   final Future<bool> Function(Recipe)? save;
+  final Future<RecipeDatabase> Function()? cookingDatabase;
 
   @override
   State<RecipeCardPage> createState() => _RecipeCardPageState();
@@ -268,7 +270,60 @@ class RecipeCardPage extends StatefulWidget {
 
 class _RecipeCardPageState extends State<RecipeCardPage> {
   late Recipe _recipe = widget.recipe;
-  bool _saving = false;
+  bool _saving = false, _cookingOpen = false;
+  late Future<({RecipeDatabase? db, int? step})> _progress = _loadProgress(_recipe);
+
+  Future<({RecipeDatabase? db, int? step})> _loadProgress(Recipe recipe) async {
+    final open = widget.cookingDatabase;
+    if (open == null || !recipe.steps.any((s) => s.trim().isNotEmpty)) {
+      return (db: null, step: null);
+    }
+    try {
+      final db = await open();
+      final revision = RecipeDatabase.cookingRevision(recipe.ingredients, recipe.steps);
+      final count = recipe.steps.where((s) => s.trim().isNotEmpty).length;
+      return (db: db, step: db.cookingStep(recipe.id, revision, count));
+    } catch (_) {
+      return (db: null, step: null);
+    }
+  }
+
+  Future<void> _cook(Recipe recipe, RecipeDatabase? db, int? step, {bool restart = false}) async {
+    if (_cookingOpen || _saving) return;
+    final revision = RecipeDatabase.cookingRevision(recipe.ingredients, recipe.steps);
+    bool saveStep(int? next) => db?.setCookingStep(recipe.id, revision, next) ?? false;
+    if (restart) {
+      var cleared = false;
+      try {
+        cleared = saveStep(null);
+      } catch (_) {
+        // A temporary storage failure must not discard the original bookmark.
+      }
+      if (!cleared) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Couldn’t clear saved progress. Try again.'),
+        ));
+        return;
+      }
+    }
+    setState(() => _cookingOpen = true);
+    try {
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => RecipeCookPage(
+          title: recipe.title, steps: recipe.steps, ingredients: recipe.ingredients,
+          initialStep: step ?? 0,
+          saveStep: widget.cookingDatabase == null ? null : saveStep,
+        ),
+      ));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _cookingOpen = false;
+          _progress = _loadProgress(_recipe);
+        });
+      }
+    }
+  }
 
   Future<void> _edit() async {
     final save = widget.save;
@@ -279,7 +334,12 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
     if (!mounted || updated == null) return;
     setState(() => _saving = true);
     try {
-      if (await save(updated) && mounted) setState(() => _recipe = updated);
+      if (await save(updated) && mounted) {
+        setState(() {
+          _recipe = updated;
+          _progress = _loadProgress(updated);
+        });
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -346,14 +406,27 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
               Padding(padding: const EdgeInsets.only(top: 8), child: Text(cookEstimate.summary)),
             Wrap(spacing: 8, children: [
               if (recipe.steps.any((line) => line.trim().isNotEmpty))
-                FilledButton.icon(
-                  onPressed: () => Navigator.of(context).push<void>(MaterialPageRoute(
-                    builder: (_) => RecipeCookPage(
-                      title: recipe.title, steps: recipe.steps, ingredients: recipe.ingredients,
-                    ),
-                  )),
-                  icon: const Icon(Icons.restaurant_outlined),
-                  label: const Text('Start cooking'),
+                FutureBuilder<({RecipeDatabase? db, int? step})>(
+                  future: _progress,
+                  builder: (context, snapshot) {
+                    final ready = snapshot.connectionState == ConnectionState.done;
+                    final progress = ready ? snapshot.data : null;
+                    final step = progress?.step;
+                    return Wrap(spacing: 8, children: [
+                      FilledButton.icon(
+                        onPressed: ready && !_cookingOpen && !_saving
+                            ? () => _cook(recipe, progress?.db, step) : null,
+                        icon: const Icon(Icons.restaurant_outlined),
+                        label: Text(step == null ? 'Start cooking' : 'Resume cooking: step ${step + 1}'),
+                      ),
+                      if (step != null)
+                        TextButton(
+                          onPressed: _cookingOpen || _saving ? null
+                              : () => _cook(recipe, progress?.db, null, restart: true),
+                          child: const Text('Start over'),
+                        ),
+                    ]);
+                  },
                 ),
               TextButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
                   builder: (_) => RecipeScale(recipe: recipe))),
