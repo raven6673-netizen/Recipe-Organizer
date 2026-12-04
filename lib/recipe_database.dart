@@ -52,6 +52,12 @@ class RecipeDatabase {
     FROM recipes WHERE deleted_at IS NULL ORDER BY created_at, id
   """);
 
+  Map<String, dynamic>? loadActiveRecipe(String id) {
+    final rows = db.select('SELECT payload FROM recipes WHERE id=? AND deleted_at IS NULL', [id]);
+    if (rows.isEmpty) return null;
+    return Map<String, dynamic>.from(jsonDecode(rows.single['payload'] as String) as Map);
+  }
+
   bool hasRecipeId(String id) =>
       db.select('SELECT 1 FROM recipes WHERE id = ?', [id]).isNotEmpty;
 

@@ -85,6 +85,11 @@ class MealPlanStore {
     return (entries: Map<(String, MealSlot), PlannedMeal>.unmodifiable(byDay), cookbook: List<MealChoice>.unmodifiable(cookbook));
   }
 
+  Future<Recipe?> openRecipe(String id) async {
+    final row = (await open()).loadActiveRecipe(id);
+    return row == null ? null : Recipe.fromJson(row);
+  }
+
   Future<void> assign(DateTime day, MealSlot slot, String recipeId) async {
     final db = (await open()).db;
     final date = _dayKey(day);

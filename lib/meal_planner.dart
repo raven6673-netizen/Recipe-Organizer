@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
+import 'cookbook.dart';
 import 'grocery_checklist.dart';
 import 'grocery_checklist_page.dart';
 import 'meal_plan.dart';
+
+typedef _MealAction = ({String? recipeId, bool view});
 
 class MealPlanner extends StatefulWidget {
   const MealPlanner({super.key, this.householdId = 0, this.store, this.today});
@@ -34,19 +37,27 @@ class _MealPlannerState extends State<MealPlanner> {
     if (_saving) return;
     final current = MealPlanStore.at(week, day, slot);
     final label = MaterialLocalizations.of(context).formatFullDate(day);
-    final action = await showDialog<({String? recipeId})>(
+    final action = await showDialog<_MealAction>(
       context: context,
       builder: (_) => _MealPicker(
         title: '${slot.label}: $label',
         recipes: week.cookbook,
         canClear: current != null,
+        openRecipeId: current != null && current.available ? current.id : null,
       ),
     );
     if (action == null || !mounted) return;
     setState(() => _saving = true);
     try {
       final recipeId = action.recipeId;
-      if (recipeId == null) {
+      if (action.view && recipeId != null) {
+        final recipe = await _store.openRecipe(recipeId);
+        if (!mounted) return;
+        if (recipe == null) throw StateError('The scheduled recipe was deleted.');
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => RecipeCardPage(recipe: recipe)),
+        );
+      } else if (recipeId == null) {
         await _store.clear(day, slot);
       } else {
         await _store.assign(day, slot, recipeId);
@@ -54,7 +65,9 @@ class _MealPlannerState extends State<MealPlanner> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Couldn’t save this meal. Try choosing a recipe again.')),
+          SnackBar(content: Text(action.view
+              ? 'This recipe is no longer available.'
+              : 'Couldn’t save this meal. Try choosing a recipe again.')),
         );
       }
     } finally {
@@ -195,10 +208,13 @@ class _DayPlan extends StatelessWidget {
 }
 
 class _MealPicker extends StatefulWidget {
-  const _MealPicker({required this.title, required this.recipes, required this.canClear});
+  const _MealPicker({
+    required this.title, required this.recipes, required this.canClear, this.openRecipeId,
+  });
   final String title;
   final List<MealChoice> recipes;
   final bool canClear;
+  final String? openRecipeId;
 
   @override
   State<_MealPicker> createState() => _MealPickerState();
@@ -232,7 +248,7 @@ class _MealPickerState extends State<_MealPicker> {
                         final recipe = recipes[index];
                         return ListTile(
                           title: Text(recipe.title),
-                          onTap: () => Navigator.pop(context, (recipeId: recipe.id)),
+                          onTap: () => Navigator.pop<_MealAction>(context, (recipeId: recipe.id, view: false)),
                         );
                       },
                     ),
@@ -241,9 +257,14 @@ class _MealPickerState extends State<_MealPicker> {
         ),
       ),
       actions: [
+        if (widget.openRecipeId case final id?)
+          TextButton(
+            onPressed: () => Navigator.pop<_MealAction>(context, (recipeId: id, view: true)),
+            child: const Text('Open recipe card'),
+          ),
         if (widget.canClear)
           TextButton(
-            onPressed: () => Navigator.pop(context, (recipeId: null)),
+            onPressed: () => Navigator.pop<_MealAction>(context, (recipeId: null, view: false)),
             child: const Text('Clear meal'),
           ),
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),

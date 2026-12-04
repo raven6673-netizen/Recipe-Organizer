@@ -14,6 +14,7 @@ import 'dietary_symbols.dart';
 import 'dietary_watch.dart';
 import 'recipe_database.dart';
 import 'recipe_cook_estimate.dart';
+import 'recipe_cook_page.dart';
 import 'ingredient.dart';
 import 'recipe_pdf.dart';
 import 'recipe_pdf_reading_order.dart';
@@ -257,9 +258,9 @@ Iterable<DietaryCheck> _recipeChecks(Set<DietaryWatch> watches, Recipe recipe) =
 
 /// A read-only card for cooking. Editing is a separate, explicit action.
 class RecipeCardPage extends StatefulWidget {
-  const RecipeCardPage({super.key, required this.recipe, required this.save});
+  const RecipeCardPage({super.key, required this.recipe, this.save});
   final Recipe recipe;
-  final Future<bool> Function(Recipe) save;
+  final Future<bool> Function(Recipe)? save;
 
   @override
   State<RecipeCardPage> createState() => _RecipeCardPageState();
@@ -270,13 +271,15 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
   bool _saving = false;
 
   Future<void> _edit() async {
+    final save = widget.save;
+    if (save == null) return;
     final updated = await Navigator.of(context).push<Recipe>(
       MaterialPageRoute(builder: (_) => RecipeEditor(recipe: _recipe)),
     );
     if (!mounted || updated == null) return;
     setState(() => _saving = true);
     try {
-      if (await widget.save(updated) && mounted) setState(() => _recipe = updated);
+      if (await save(updated) && mounted) setState(() => _recipe = updated);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -324,8 +327,9 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
             icon: const Icon(Icons.tune),
             onPressed: () => DietaryScope.open(context),
           ),
-        TextButton.icon(onPressed: _saving ? null : _edit,
-            icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
+        if (widget.save != null)
+          TextButton.icon(onPressed: _saving ? null : _edit,
+              icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
       ]),
       body: SafeArea(child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
@@ -341,6 +345,16 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
             if (cookEstimate != null)
               Padding(padding: const EdgeInsets.only(top: 8), child: Text(cookEstimate.summary)),
             Wrap(spacing: 8, children: [
+              if (recipe.steps.any((line) => line.trim().isNotEmpty))
+                FilledButton.icon(
+                  onPressed: () => Navigator.of(context).push<void>(MaterialPageRoute(
+                    builder: (_) => RecipeCookPage(
+                      title: recipe.title, steps: recipe.steps, ingredients: recipe.ingredients,
+                    ),
+                  )),
+                  icon: const Icon(Icons.restaurant_outlined),
+                  label: const Text('Start cooking'),
+                ),
               TextButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
                   builder: (_) => RecipeScale(recipe: recipe))),
                   icon: const Icon(Icons.calculate_outlined), label: const Text('Scale recipe')),
