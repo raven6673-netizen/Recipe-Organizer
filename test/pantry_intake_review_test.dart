@@ -179,9 +179,16 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tap('Select items');
     await tester.enterText(find.byType(TextField), 'Seasoning');
     await tester.pumpAndSettle();
+    final firstItem = find.text('Seasoning A');
+    await tester.ensureVisible(firstItem);
+    await tester.longPress(firstItem);
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+    expect(tester.widget<Checkbox>(find.byWidgetPredicate(
+      (widget) => widget is Checkbox && widget.semanticLabel == 'Select Seasoning A',
+    )).value, isTrue);
     await tap('Select visible');
     expect(find.text('2 selected'), findsOneWidget);
     await tap('Change location');

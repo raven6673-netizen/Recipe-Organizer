@@ -630,6 +630,10 @@ class _PantryState extends State<Pantry> {
     final selected = _selected.contains(item.id);
     return Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       InkWell(
+        onLongPress: _removing || widget.reviewOnly ? null : () => setState(() {
+          _selecting = true;
+          _selected.add(item.id!);
+        }),
         onTap: _removing ? null : () {
           if (_selecting) {
             _toggleItem(item.id!);
