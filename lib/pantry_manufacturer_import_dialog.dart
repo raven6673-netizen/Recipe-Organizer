@@ -14,7 +14,7 @@ class PantryManufacturerImportDialog extends StatefulWidget {
 }
 
 class _PantryManufacturerImportDialogState extends State<PantryManufacturerImportDialog> {
-  late final _draft = PantryManufacturerImport.load(widget.item.manufacturerUrl);
+  late final _draft = PantryManufacturerImport.load(widget.item.manufacturerUrl, expectedBarcode: widget.item.barcode);
   bool _checked = false;
 
   @override
@@ -34,7 +34,7 @@ class _PantryManufacturerImportDialogState extends State<PantryManufacturerImpor
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (snapshot.hasError)
-                const Text('Could not read both sections for one product. Open the manufacturer page in your browser or enter the details from the package. Nothing was changed.')
+                const Text('Could not read a product label on this page. Try a direct product page or scan the package label.')
               else if (draft == null)
                 const Text('Reading the saved product page…')
               else ...[
@@ -46,10 +46,13 @@ class _PantryManufacturerImportDialogState extends State<PantryManufacturerImpor
                 if (mismatch)
                   const Text('The website barcode does not match this pantry item. This label cannot be imported.'),
                 const SizedBox(height: 8),
-                PantryNutritionFacts(text: draft.fields[PantryLabelField.nutrition] ?? ''),
-                const SizedBox(height: 8),
-                const Text('Ingredients on website'),
-                SelectableText(draft.fields[PantryLabelField.ingredients] ?? ''),
+                if (draft.fields[PantryLabelField.nutrition] case final nutrition?)
+                  PantryNutritionFacts(text: nutrition),
+                if (draft.fields[PantryLabelField.ingredients] case final ingredients?) ...[
+                  const SizedBox(height: 8),
+                  const Text('Ingredients on website'),
+                  SelectableText(ingredients),
+                ],
                 if (draft.fields[PantryLabelField.claims] case final claims?) ...[
                   const Text('Claims and warnings on website'),
                   SelectableText(claims),
@@ -71,7 +74,7 @@ class _PantryManufacturerImportDialogState extends State<PantryManufacturerImpor
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
           FilledButton(
-            onPressed: draft == null || mismatch || needsBarcode || !_checked ? null
+            onPressed: draft == null || draft.fields.isEmpty || mismatch || needsBarcode || !_checked ? null
                 : () => Navigator.pop(context, draft.fields),
             child: const Text('Save website label'),
           ),

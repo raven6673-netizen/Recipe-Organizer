@@ -7,6 +7,9 @@ import 'package:html/parser.dart' as html;
 import 'pantry_database.dart';
 import 'pantry_manufacturer_source.dart';
 import 'pantry_printed_label.dart';
+import 'pantry_web_product.dart';
+import 'recipe_https_connection.dart';
+import 'website_recipe_import.dart';
 
 class PantryManufacturerDraft {
   const PantryManufacturerDraft({
@@ -85,9 +88,17 @@ class PantryManufacturerImport {
     return Uri.https('www.campbells.com', path.endsWith('/') ? path : '$path/');
   }
 
-  static Future<PantryManufacturerDraft> load(String link) async {
+  static Future<PantryManufacturerDraft> load(String link, {String? expectedBarcode}) async {
+    final publicPage = PantryManufacturerSource.productPage(link);
+    if (publicPage == null) throw const FormatException('Enter a public HTTPS product page.');
     final uri = supportedPage(link);
-    if (uri == null) throw const FormatException('This manufacturer is not supported for direct import yet.');
+    if (uri == null) {
+      final fixture = testFetch;
+      final document = fixture != null ? await fixture(publicPage) : await _publicPage(publicPage);
+      final parsed = parsePantryWebProduct(document, expectedBarcode: expectedBarcode);
+      return PantryManufacturerDraft(title: parsed.title, size: parsed.size,
+        barcode: parsed.barcode, fields: parsed.fields);
+    }
     final fixture = testFetch;
     final body = fixture != null ? await fixture(uri) : await _download(uri);
     if (uri.host == _kkHost) return parseKikkoman(uri, body);
@@ -103,6 +114,60 @@ class PantryManufacturerImport {
     final data = fixture != null ? await fixture(expected)
         : await _download(expected, mimeType: 'application/json');
     return parseSmartLabel(uri, data);
+  }
+
+  static Future<String> _publicPage(Uri initial) async {
+    const timeout = Duration(seconds: 8);
+    final client = HttpClient()
+      ..connectionTimeout = timeout
+      ..findProxy = ((_) => 'DIRECT')
+      ..connectionFactory = (target, proxyHost, proxyPort) async {
+        final uri = WebsiteRecipeImport.validateUrl(target.toString());
+        final addresses = await InternetAddress.lookup(uri.host).timeout(timeout);
+        if (proxyHost != null || proxyPort != null || addresses.isEmpty ||
+            addresses.any((address) => !WebsiteRecipeImport.isPublic(address))) {
+          throw const FormatException('Choose a public product website.');
+        }
+        final address = addresses.firstWhere((ip) => ip.type == InternetAddressType.IPv4,
+            orElse: () => addresses.first);
+        return startRecipeHttpsConnection(address, uri.host, uri.port);
+      };
+    Future<String> load() async {
+      var uri = initial;
+      for (var redirects = 0; redirects <= 3; redirects++) {
+        WebsiteRecipeImport.validateUrl(uri.toString());
+        final request = await client.getUrl(uri).timeout(timeout);
+        request.followRedirects = false;
+        request.headers.set(HttpHeaders.acceptHeader, 'text/html, application/xhtml+xml');
+        final response = await request.close().timeout(timeout);
+        if ([301, 302, 303, 307, 308].contains(response.statusCode)) {
+          final location = response.headers.value(HttpHeaders.locationHeader);
+          await response.listen((_) {}).cancel();
+          if (location == null || redirects == 3) break;
+          uri = uri.resolve(location);
+          continue;
+        }
+        final mime = response.headers.contentType?.mimeType;
+        if (response.statusCode != HttpStatus.ok ||
+            !{'text/html','application/xhtml+xml'}.contains(mime) ||
+            response.contentLength > _limit) break;
+        final bytes = <int>[];
+        await for (final part in response.timeout(timeout)) {
+          if (bytes.length + part.length > _limit) {
+            throw const FormatException('The product page is too large.');
+          }
+          bytes.addAll(part);
+        }
+        return utf8.decode(bytes, allowMalformed: true);
+      }
+      throw const FormatException('The product page could not be read.');
+    }
+
+    try {
+      return await load().timeout(const Duration(seconds: 20));
+    } finally {
+      client.close(force: true);
+    }
   }
 
   static Future<String> _download(Uri uri, {String mimeType = 'text/html'}) async {

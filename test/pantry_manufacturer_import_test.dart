@@ -82,7 +82,7 @@ void main() {
     }
     await tap('Nutrition Facts');
     expect(opens, isEmpty);
-    expect(find.text('Manufacturer website flags (check package)'), findsNothing);
+    expect(find.byTooltip('Gluten: listed or flagged · Website'), findsNothing);
     await tap('Import website label');
     expect(opens.single.toString(), link);
     expect(db.load().single.manufacturerLabel, isEmpty);
@@ -93,10 +93,11 @@ void main() {
     final item = db.load().single;
     expect(item.manufacturerLabel[PantryLabelField.nutrition], contains('Sodium 120mg 5%'));
     expect(item.printedLabel[PantryLabelField.ingredients], 'Printed ingredient note.');
-    expect(find.text('Gluten: listed or flagged'), findsOneWidget);
-    expect(find.text('No gluten-free claim recorded'), findsOneWidget);
+    expect(item.webReviewPending, isTrue);
+    expect(find.byTooltip('Gluten: listed or flagged · Website'), findsOneWidget);
+    expect(find.text('No gluten-free claim recorded'), findsNothing);
     await tap('Nutrition Facts');
-    expect(find.text('Manufacturer website flags (check package)'), findsWidgets);
+    expect(find.text('Compare website details with package'), findsOneWidget);
     expect(find.text('Nutrition Facts from manufacturer website'), findsOneWidget);
     expect(find.text('Ingredients from manufacturer website'), findsNothing);
     expect(find.text('Printed ingredient note.'), findsOneWidget);

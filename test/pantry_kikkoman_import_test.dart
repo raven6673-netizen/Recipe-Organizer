@@ -130,8 +130,8 @@ void main() {
       await tester.tap(finder);
       await tester.pumpAndSettle();
     }
-    const websiteClaim = 'Gluten-free per manufacturer website (check package)';
-    expect(find.text(websiteClaim), findsNothing);
+    final websiteClaim = find.byTooltip('Gluten-free claim · Website');
+    expect(websiteClaim, findsNothing);
     await tap('Nutrition Facts');
     await tap('Import website label');
     expect(find.text('Certified Gluten-Free'), findsOneWidget);
@@ -141,8 +141,9 @@ void main() {
     final saved = db.load().single;
     expect(saved.manufacturerLabel[PantryLabelField.claims], 'Certified Gluten-Free');
     expect(saved.printedLabel, isEmpty);
-    expect(find.text(websiteClaim), findsOneWidget);
-    expect(find.text('No gluten-free claim recorded'), findsOneWidget);
+    expect(saved.webReviewPending, isTrue);
+    expect(websiteClaim, findsOneWidget);
+    expect(find.text('No gluten-free claim recorded'), findsNothing);
     expect(find.text('Label says gluten-free'), findsNothing);
   });
 

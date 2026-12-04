@@ -3,10 +3,16 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'pantry_barcode_research_dialog.dart';
+import 'pantry_upc_catalog.dart';
 import 'pantry_catalog.dart';
+import 'pantry_barcode.dart';
+import 'pantry_date_input.dart';
+import 'pantry_organization.dart';
+import 'recipe_lookup.dart';
 import 'pantry_database.dart';
 import 'pantry_date_scan.dart';
 import 'dietary_preferences.dart';
@@ -19,14 +25,18 @@ import 'pantry_manufacturer_import_dialog.dart';
 import 'pantry_manufacturer_source.dart';
 import 'pantry_wraparound_scan.dart';
 import 'pantry_nutrition_rows.dart';
+import 'pantry_nutrition.dart';
 import 'pantry_printed_label.dart';
 
-enum _Filter { all, attention, empty }
-enum _FactsAction { editLink, importWebsite, barcodeResearch }
+enum _Filter { all, soon, expired, empty }
+enum _Group { none, category, location }
+typedef _BarcodeEntry = ({String code, bool scanned});
+enum _FactsAction { editLink, importWebsite, barcodeResearch, reviewWebsite }
 
 class Pantry extends StatefulWidget {
-  const Pantry({super.key, this.householdId = 0});
+  const Pantry({super.key, this.householdId = 0, this.reviewOnly = false});
   final int householdId;
+  final bool reviewOnly;
   @override
   State<Pantry> createState() => _PantryState();
 }
@@ -36,6 +46,7 @@ class _PantryState extends State<Pantry> {
   var _loading = true, _failed = false, _removing = false;
   var _query = '';
   var _filter = _Filter.all;
+  var _group = _Group.none;
 
   @override
   void initState() {
@@ -53,22 +64,51 @@ class _PantryState extends State<Pantry> {
     }
   }
 
-  Future<void> _edit({PantryItem? item, String? barcode, bool openManufacturer = false}) async {
+  Future<void> _edit({PantryItem? item, String? barcode, bool openManufacturer = false,
+      bool autoLookup = false, bool showFallbacks = false}) async {
     final changed = await showDialog<bool>(context: context,
         builder: (context) => _PantryEditor(
           item: item,
           barcode: barcode,
           openManufacturer: openManufacturer,
+          autoLookup: autoLookup,
+          showFallbacks: showFallbacks,
           householdId: widget.householdId,
         ));
     if (mounted && changed == true) await _load();
   }
 
-  Future<void> _findByBarcode() async {
-    final barcode = await showDialog<String>(
-      context: context, builder: (context) => const _BarcodeInput(),
+  Future<void> _addItem() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      await _edit();
+      return;
+    }
+    final result = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const _BarcodeCamera()),
     );
-    if (!mounted || barcode == null) return;
+    if (!mounted || result == null) return;
+    if (result == _BarcodeCamera.manualProduct) {
+      await _edit(showFallbacks: true);
+    } else if (result.isEmpty) {
+      await _findByBarcode(online: true);
+    } else {
+      await _openBarcode(result, online: true);
+    }
+  }
+
+  Future<void> _findByBarcode({bool online = false}) async {
+    final entry = await showDialog<_BarcodeEntry>(
+      context: context, builder: (context) => _BarcodeInput(online: online),
+    );
+    if (!mounted || entry == null) return;
+    if (entry.code == _BarcodeCamera.manualProduct) {
+      await _edit(showFallbacks: true);
+    } else {
+      await _openBarcode(entry.code, online: online || entry.scanned);
+    }
+  }
+
+  Future<void> _openBarcode(String barcode, {required bool online}) async {
     List<PantryItem> matches;
     try {
       final db = await PantryStore.open(householdId: widget.householdId);
@@ -83,7 +123,7 @@ class _PantryState extends State<Pantry> {
     }
     if (!mounted) return;
     if (matches.isEmpty) {
-      await _edit(barcode: barcode);
+      await _edit(barcode: barcode, autoLookup: online);
     } else if (matches.length == 1) {
       await _edit(item: matches.single);
     } else {
@@ -149,7 +189,7 @@ class _PantryState extends State<Pantry> {
         ? website[PantryLabelField.ingredients] : null;
     final watched = DietaryScope.selection(context);
     final page = PantryManufacturerSource.productPage(item.manufacturerUrl);
-    final canImport = PantryManufacturerImport.supportedPage(item.manufacturerUrl) != null;
+    final canImport = page != null;
     final product = PantryManufacturerSource.identity(
       name: item.name, brand: item.brand, packageSize: item.packageSize,
     );
@@ -196,7 +236,7 @@ class _PantryState extends State<Pantry> {
             ],
             if (item.catalogTitle.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text('Product name from UPCitemdb', style: Theme.of(context).textTheme.titleSmall),
+              Text('Product name from website', style: Theme.of(context).textTheme.titleSmall),
               SelectableText(item.catalogTitle),
             ],
             const SizedBox(height: 12),
@@ -214,10 +254,7 @@ class _PantryState extends State<Pantry> {
                 icon: const Icon(Icons.open_in_new),
                 label: Text('Open product page (${page.host})'),
               ),
-              if (canImport)
-                const Text('Check website information against the exact package.')
-              else
-                const Text('Link saved for reference only. Direct import supports Campbell’s, PepsiCo SmartLabel, and selected Kikkoman pages.'),
+              const Text('Check website information against the exact package.'),
             ],
             TextButton(
               onPressed: () => Navigator.pop(context, _FactsAction.editLink),
@@ -251,8 +288,7 @@ class _PantryState extends State<Pantry> {
             if (watched.isEmpty)
               const Text('No household watch selections.')
             else
-              DietaryBadges(checks: _labelChecks(watched, label)),
-            const Text('Based on saved package text only. Recheck the current package before relying on it.'),
+              _PantryAllergenIcons(item: item, watched: watched),
             if (label[PantryLabelField.claims] case final claims?) ...[
               const SizedBox(height: 8),
               Text(PantryLabelField.claims.title, style: Theme.of(context).textTheme.titleSmall),
@@ -263,7 +299,11 @@ class _PantryState extends State<Pantry> {
               Text('Claims and warnings from manufacturer website', style: Theme.of(context).textTheme.titleSmall),
               SelectableText(websiteClaims),
             ],
-            if (website.isNotEmpty) _ManufacturerDietaryEvidence(item: item, watched: watched),
+            if (item.webReviewPending)
+              TextButton(
+                onPressed: () => Navigator.pop(context, _FactsAction.reviewWebsite),
+                child: const Text('Compare website details with package'),
+              ),
           ],
         )),
         actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
@@ -274,6 +314,8 @@ class _PantryState extends State<Pantry> {
       await _edit(item: item, openManufacturer: true);
     } else if (action == _FactsAction.barcodeResearch) {
       await _researchBarcode(item);
+    } else if (action == _FactsAction.reviewWebsite) {
+      await _reviewWeb(item);
     } else if (action == _FactsAction.importWebsite) {
       final reviewed = await showDialog<Map<PantryLabelField, String>>(
         context: context,
@@ -295,6 +337,56 @@ class _PantryState extends State<Pantry> {
             const SnackBar(content: Text('Could not save the manufacturer label. Existing label text was not changed.')),
           );
         }
+      }
+    }
+  }
+
+  Future<void> _reviewWeb(PantryItem item) async {
+    final accepted = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+      title: const Text('Compare website details with package'),
+      scrollable: true,
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(item.name, style: Theme.of(context).textTheme.titleMedium),
+          if (item.packageSize.isNotEmpty) Text('Container size: ${item.packageSize}'),
+          if (item.barcode case final barcode?) Text('Barcode: $barcode'),
+          if (item.catalogTitle.isNotEmpty) Text('Website product name: ${item.catalogTitle}'),
+          if (PantryManufacturerSource.productPage(item.manufacturerUrl) case final page?)
+            TextButton(onPressed: () => PantryManufacturerLinks.openOrShow(context, page),
+                child: Text('Open website: ${page.host}')),
+          for (final field in PantryLabelField.values)
+            if (item.manufacturerLabel[field] case final website?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(field.title, style: Theme.of(context).textTheme.titleSmall),
+                    const Text('Website'),
+                    SelectableText(website),
+                    const Text('Package'),
+                    SelectableText(item.printedLabel[field] ?? 'Compare with the physical package.'),
+                  ],
+                ),
+              ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Review later')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Confirm comparison')),
+      ],
+    ));
+    if (!mounted || accepted != true) return;
+    try {
+      final db = await PantryStore.open(householdId: widget.householdId);
+      db.confirmWebReview(item);
+      await _load();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not confirm the comparison. Open the item and try again.')),
+        );
       }
     }
   }
@@ -344,69 +436,179 @@ class _PantryState extends State<Pantry> {
     final now = DateTime.now();
     final watched = DietaryScope.selection(context);
     final visible = _items.where((item) {
+      if (widget.reviewOnly && !item.webReviewPending) return false;
       if (!item.matches(_query)) return false;
       return switch (_filter) {
         _Filter.all => true,
-        _Filter.attention => item.expiryOn(now) == PantryExpiry.soon || item.expiryOn(now) == PantryExpiry.past,
+        _Filter.soon => item.expiryOn(now) == PantryExpiry.soon,
+        _Filter.expired => item.expiryOn(now) == PantryExpiry.past,
         _Filter.empty => item.quantity == 0,
       };
     }).toList();
+    if (_filter == _Filter.soon || _filter == _Filter.expired) {
+      visible.sort((a, b) => a.expiry!.compareTo(b.expiry!));
+    }
+    final groups = <String, List<PantryItem>>{};
+    for (final item in visible) {
+      final label = switch (_group) {
+        _Group.none => '',
+        _Group.category => item.category.isEmpty ? suggestPantryCategory(item.name) : item.category,
+        _Group.location => item.location,
+      };
+      groups.putIfAbsent(label, () => []).add(item);
+    }
+    final headings = groups.keys.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      FilledButton.icon(onPressed: _removing ? null : () => _edit(),
-          icon: const Icon(Icons.add), label: const Text('Add pantry item')),
-      OutlinedButton.icon(
-        onPressed: _removing ? null : _findByBarcode,
-        icon: const Icon(Icons.qr_code_scanner),
-        label: const Text('Find or add by barcode'),
-      ),
-      const SizedBox(height: 12),
-      TextField(onChanged: (value) => setState(() => _query = value),
-          decoration: const InputDecoration(labelText: 'Search pantry', prefixIcon: Icon(Icons.search))),
-      const SizedBox(height: 8),
-      Wrap(spacing: 8, runSpacing: 4, children: [
-        for (final (key, label) in [( _Filter.all, 'All items'), (_Filter.attention, 'Expiry attention'), (_Filter.empty, 'Out of stock')])
-          ChoiceChip(label: Text(label), selected: _filter == key,
-              onSelected: (_) => setState(() => _filter = key)),
-      ]),
+      if (!widget.reviewOnly) ...[
+        FilledButton.icon(onPressed: _removing ? null : _addItem,
+            icon: const Icon(Icons.qr_code_scanner), label: const Text('Add pantry item')),
+        Wrap(alignment: WrapAlignment.center, children: [
+          TextButton(onPressed: _removing ? null : () => _edit(),
+              child: const Text('Enter item manually')),
+          TextButton(onPressed: _removing ? null : () => _findByBarcode(),
+              child: const Text('Find or add by barcode')),
+        ]),
+        const SizedBox(height: 12),
+        TextField(onChanged: (value) => setState(() => _query = value),
+            decoration: const InputDecoration(labelText: 'Search pantry', prefixIcon: Icon(Icons.search))),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 4, children: [
+          for (final (key, label) in [
+            (_Filter.all, 'All items'), (_Filter.soon, 'Soon to expire'),
+            (_Filter.expired, 'Past expiration'), (_Filter.empty, 'Out of stock'),
+          ])
+            ChoiceChip(label: Text(label), selected: _filter == key,
+                onSelected: (_) => setState(() => _filter = key)),
+        ]),
+        DropdownButton<_Group>(
+          value: _group, isExpanded: true,
+          onChanged: (value) {
+            if (value != null) setState(() => _group = value);
+          },
+          items: const [
+            DropdownMenuItem(value: _Group.none, child: Text('Group by: None')),
+            DropdownMenuItem(value: _Group.category, child: Text('Group by: Category')),
+            DropdownMenuItem(value: _Group.location, child: Text('Group by: Location')),
+          ],
+        ),
+      ],
       if (visible.isEmpty)
         Padding(padding: const EdgeInsets.symmetric(vertical: 24), child: Text(
+          widget.reviewOnly ? 'All website imports have been reviewed.' :
           _items.isEmpty ? 'Your pantry is empty. Add what you have on hand.' : 'No pantry items match.',
         )),
-      for (final item in visible)
-        Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          ListTile(
-          onTap: _removing ? null : () => _edit(item: item),
-          title: Text(item.name),
-          subtitle: Text([
-            item.displayQuantity,
-            if (item.brand.isNotEmpty) 'Brand: ${item.brand}',
-            if (item.packageSize.isNotEmpty) 'Pack: ${item.packageSize}',
-            if (item.printedLabel.isNotEmpty) 'Package details saved',
-            if (item.location.isNotEmpty) item.location,
-            if (item.expiry != null) switch (item.expiryOn(now)) {
-              PantryExpiry.past => 'Past date: ${item.expiry}',
-              PantryExpiry.soon => 'Date approaching: ${item.expiry}',
-              _ => 'Date: ${item.expiry}',
-            },
-          ].join(' • ')),
-          trailing: IconButton(tooltip: 'Remove ${item.name}', icon: const Icon(Icons.delete_outline),
-              onPressed: _removing ? null : () => _remove(item)),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              DietaryBadges(checks: _labelChecks(watched, item.printedLabel)),
-              _ManufacturerDietaryEvidence(item: item, watched: watched),
-              TextButton.icon(
-                onPressed: _removing ? null : () => _showPackageFacts(item),
-                icon: const Icon(Icons.fact_check_outlined),
-                label: const Text('Nutrition Facts'),
-              ),
-            ]),
-          ),
-        ])),
+      for (final heading in headings) ...[
+        if (_group != _Group.none)
+          Padding(padding: const EdgeInsets.only(top: 12, bottom: 4),
+            child: Text(heading.isNotEmpty ? heading :
+                _group == _Group.category ? 'Uncategorized' : 'No location',
+                style: Theme.of(context).textTheme.titleMedium)),
+        for (final item in groups[heading]!)
+          _shelfCard(context, item, watched, now),
+      ],
     ]);
   }
+
+  Widget _shelfCard(BuildContext context, PantryItem item, Set<DietaryWatch> watched, DateTime now) {
+    final theme = Theme.of(context);
+    final expiry = item.expiryOn(now);
+    final red = theme.colorScheme.error;
+    final nutrition = item.displayedLabel(PantryLabelField.nutrition);
+    return Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      InkWell(
+        onTap: _removing ? null : () => widget.reviewOnly ? _reviewWeb(item) : _edit(item: item),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(item.name, style: theme.textTheme.titleMedium?.copyWith(
+                color: expiry == PantryExpiry.past ? red : null,
+              )),
+              if (item.packageSize.isNotEmpty) Text('Container size: ${item.packageSize}'),
+              Text('On shelf: ${item.displayQuantity}'),
+              if (item.quantity == 0) const Row(children: [
+                Icon(Icons.remove_shopping_cart_outlined, size: 16),
+                SizedBox(width: 4), Flexible(child: Text('Out of stock')),
+              ]),
+              if (expiry == PantryExpiry.past)
+                Text('Past expiration · ${item.expiry}', style: TextStyle(color: red))
+              else if (expiry == PantryExpiry.soon)
+                Text('Soon to expire · ${item.expiry}')
+              else if (item.expiry != null)
+                Text('Expiration: ${item.expiry}'),
+              if (item.location.isNotEmpty && _group != _Group.location) Text(item.location),
+            ])),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 108),
+              child: _PantryAllergenIcons(item: item, watched: watched),
+            ),
+          ]),
+        ),
+      ),
+      if (nutrition != null)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Text([
+            nutrition.origin == PantryLabelOrigin.package ? 'Package nutrition' : 'Website nutrition',
+            for (final row in PantryNutritionTable.parse(nutrition.text).rows.take(3))
+              '${row.nutrient}: ${row.amount}',
+          ].join(' · ')),
+        ),
+      Wrap(alignment: WrapAlignment.end, children: [
+        if (item.webReviewPending)
+          TextButton(onPressed: _removing ? null : () => _reviewWeb(item),
+              child: const Text('Compare with package')),
+        if (!widget.reviewOnly) ...[
+          TextButton(onPressed: _removing ? null : () => _showPackageFacts(item),
+              child: const Text('Nutrition Facts')),
+          IconButton(tooltip: 'Remove ${item.name}', icon: const Icon(Icons.delete_outline),
+              onPressed: _removing ? null : () => _remove(item)),
+        ],
+      ]),
+    ]));
+  }
+}
+
+class PantryWebReviewHome extends StatefulWidget {
+  const PantryWebReviewHome({super.key, required this.householdId});
+  final int householdId;
+
+  @override
+  State<PantryWebReviewHome> createState() => _PantryWebReviewHomeState();
+}
+
+class _PantryWebReviewHomeState extends State<PantryWebReviewHome> {
+  late var _count = _load();
+
+  Future<int> _load() async {
+    final store = await PantryStore.open(householdId: widget.householdId);
+    return store.pendingWebCount();
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<int>(
+    future: _count,
+    builder: (context, snapshot) {
+      final count = snapshot.data ?? 0;
+      if (count == 0) return const SizedBox.shrink();
+      return Card(child: ListTile(
+        leading: const Icon(Icons.fact_check_outlined),
+        title: const Text('Review pantry website imports'),
+        subtitle: Text('$count ${count == 1 ? 'item' : 'items'} to compare with the package'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () async {
+          await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => Scaffold(
+            appBar: AppBar(title: const Text('Review website imports')),
+            body: SafeArea(child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Pantry(householdId: widget.householdId, reviewOnly: true),
+            )),
+          )));
+          if (mounted) setState(() => _count = _load());
+        },
+      ));
+    },
+  );
 }
 
 Iterable<DietaryCheck> _labelChecks(
@@ -421,52 +623,42 @@ Iterable<DietaryCheck> _labelChecks(
     ),
 ];
 
-// Website evidence is supplementary. Only the reviewed printed label
-// supplies the green free-from badge.
-class _ManufacturerDietaryEvidence extends StatelessWidget {
-  const _ManufacturerDietaryEvidence({required this.item, required this.watched});
-
+class _PantryAllergenIcons extends StatelessWidget {
+  const _PantryAllergenIcons({required this.item, required this.watched});
   final PantryItem item;
   final Set<DietaryWatch> watched;
 
+  bool _warning(DietaryStatus status) => switch (status) {
+    DietaryStatus.ingredient || DietaryStatus.advisory || DietaryStatus.conflict => true,
+    _ => false,
+  };
+
   @override
   Widget build(BuildContext context) {
-    if (item.manufacturerLabel.isEmpty) {
-      return const SizedBox.shrink();
+    final warnings = _labelChecks(DietaryWatch.values.toSet(), item.manufacturerLabel).toList();
+    final package = _labelChecks(DietaryWatch.values.toSet(), item.printedLabel).toList();
+    final badges = <Widget>[];
+    for (var i = 0; i < package.length; i++) {
+      final printed = package[i];
+      final website = warnings[i];
+      final usePrinted = _warning(printed.status) || (!_warning(website.status) &&
+          printed.status != DietaryStatus.unknown);
+      final check = usePrinted ? printed : website;
+      if (check.status == DietaryStatus.unknown) continue;
+      final applies = watched.contains(check.category);
+      final flag = _warning(check.status) && applies
+          ? DietaryStatus.ingredient
+          : check.status == DietaryStatus.printedFree ? DietaryStatus.printedFree : null;
+      final detail = check.status == DietaryStatus.printedFree
+          ? '${check.category.label}-free claim'
+          : check.message;
+      badges.add(Tooltip(
+        message: '$detail · ${usePrinted ? 'Package' : 'Website'}'
+            '${!applies ? ' · Outside household watches' : ''}',
+        child: DietarySymbol(category: check.category, status: flag),
+      ));
     }
-    final websiteChecks = _labelChecks(watched, item.manufacturerLabel);
-    final packageGluten = _labelChecks(
-      {DietaryWatch.gluten}, item.printedLabel,
-    ).single.status;
-    final websiteGlutenFree =
-        packageGluten == DietaryStatus.unknown &&
-        websiteChecks.any((check) =>
-            check.category == DietaryWatch.gluten &&
-            check.status == DietaryStatus.printedFree);
-    final warnings = websiteChecks.where((check) => switch (check.status) {
-          DietaryStatus.ingredient ||
-          DietaryStatus.conflict ||
-          DietaryStatus.advisory => true,
-          _ => false,
-        })
-        .toList();
-    if (warnings.isEmpty && !websiteGlutenFree) {
-      return const SizedBox.shrink();
-    }
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (websiteGlutenFree)
-            const Text('Gluten-free per manufacturer website (check package)'),
-          if (warnings.isNotEmpty) ...[
-            const Text('Manufacturer website flags (check package)'),
-            DietaryBadges(checks: warnings),
-          ],
-        ],
-      ),
-    );
+    return Wrap(spacing: 2, runSpacing: 2, children: badges);
   }
 }
 
@@ -476,9 +668,11 @@ class _PantryEditor extends StatefulWidget {
     required this.householdId,
     this.barcode,
     this.openManufacturer = false,
+    this.autoLookup = false,
+    this.showFallbacks = false,
   });
   final int householdId;
-  final bool openManufacturer;
+  final bool openManufacturer, autoLookup, showFallbacks;
   final String? barcode;
   final PantryItem? item;
   @override
@@ -496,6 +690,13 @@ class _PantryEditorState extends State<_PantryEditor> {
   );
   late final _location = TextEditingController(text: widget.item?.location);
   late final _packageSize = TextEditingController(text: widget.item?.packageSize);
+  late final _category = TextEditingController(text: widget.item == null ? '' :
+      widget.item!.category.isEmpty ? suggestPantryCategory(widget.item!.name) : widget.item!.category);
+  late var _catalogTitle = widget.item?.catalogTitle ?? '';
+  late var _websiteLabel = widget.item?.manufacturerLabel ?? const <PantryLabelField, String>{};
+  late var _webReviewPending = widget.item?.webReviewPending ?? false;
+  late var _offerFallbacks = widget.showFallbacks;
+  bool _categoryEdited = false;
   late final _printed = {
     for (final field in PantryLabelField.values)
       field: TextEditingController(text: widget.item?.printedLabel[field]),
@@ -522,9 +723,14 @@ class _PantryEditorState extends State<_PantryEditor> {
   @override
   void initState() {
     super.initState();
-    if (widget.openManufacturer) {
+    if (widget.openManufacturer || widget.autoLookup) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _chooseManufacturer();
+        if (!mounted) return;
+        if (widget.openManufacturer) {
+          _chooseManufacturer();
+        } else {
+          _lookupProduct(offerFallback: true);
+        }
       });
     }
   }
@@ -542,6 +748,11 @@ class _PantryEditorState extends State<_PantryEditor> {
     );
     if (!mounted || result == null) return;
     setState(() {
+      if (_manufacturerUrl != result || _manufacturerIdentity != product) {
+        _websiteLabel = const {};
+        _catalogTitle = '';
+        _webReviewPending = false;
+      }
       _manufacturerUrl = result;
       _manufacturerIdentity = product;
       _error = null;
@@ -557,6 +768,7 @@ class _PantryEditorState extends State<_PantryEditor> {
     _location.dispose();
     _barcode.dispose();
     _packageSize.dispose();
+    _category.dispose();
     for (final controller in _printed.values) {
       controller.dispose();
     }
@@ -575,13 +787,21 @@ class _PantryEditorState extends State<_PantryEditor> {
     final current = DateTime.now();
     final date = await showDatePicker(context: context,
         initialDate: DateTime.tryParse(_expiry ?? '') ?? current,
-        firstDate: DateTime(1900), lastDate: DateTime(2200, 12, 31));
+        firstDate: DateTime(1900), lastDate: DateTime(2200, 12, 31),
+        initialEntryMode: DatePickerEntryMode.calendarOnly);
     if (mounted && date != null) {
       setState(() {
         _expiry = PantryItem.dateKey(date);
         _dateMessage = null;
       });
     }
+  }
+
+  Future<void> _typeDate() async {
+    final value = await showDialog<String>(context: context,
+        builder: (_) => PantryDateInput(current: _expiry));
+    if (!mounted || value == null) return;
+    setState(() { _expiry = value; _dateMessage = null; });
   }
 
   Future<void> _scanDate() async {
@@ -599,7 +819,7 @@ class _PantryEditorState extends State<_PantryEditor> {
       );
       if (!mounted || result == null) return;
       if (result.manual) {
-        await _date();
+        await _typeDate();
       } else if (result.date != null) {
         setState(() {
           _expiry = result.date;
@@ -615,9 +835,9 @@ class _PantryEditorState extends State<_PantryEditor> {
     }
   }
 
-  Future<void> _scanPrintedLabel({bool fromGallery = false}) async {
+  Future<void> _scanPrintedLabel({bool fromGallery = false, PantryPackagePanel? startPanel}) async {
     if (_saving || _lookingUp || _readingLabel) return;
-    final panel = await showDialog<PantryPackagePanel>(
+    final panel = startPanel ?? await showDialog<PantryPackagePanel>(
       context: context,
       builder: (context) => SimpleDialog(
         title: const Text('Which package panel?'),
@@ -685,7 +905,10 @@ class _PantryEditorState extends State<_PantryEditor> {
         context: context, builder: (context) => PantryLabelReview(options: options),
       );
       if (!mounted || fields == null) return;
-      if (fields.name?.isNotEmpty == true) _name.text = fields.name!;
+      if (fields.name?.isNotEmpty == true) {
+        _name.text = fields.name!;
+        _suggestCategory(_name.text);
+      }
       if (fields.brand?.isNotEmpty == true) _brand.text = fields.brand!;
       if (fields.size?.isNotEmpty == true) _packageSize.text = fields.size!;
       final claims = fields.claims;
@@ -712,7 +935,7 @@ class _PantryEditorState extends State<_PantryEditor> {
     return true;
   }
 
-  Future<void> _lookupProduct() async {
+  Future<void> _lookupProduct({bool offerFallback = false}) async {
     final code = _barcode.text.trim();
     final key = pantryBarcodeKey(code);
     if (_saving || _lookingUp || key == null || key == _lastLookupKey) return;
@@ -721,12 +944,34 @@ class _PantryEditorState extends State<_PantryEditor> {
       _catalogMessage = null;
     });
     try {
-      final product = await PantryCatalog.lookup(code);
+      var lookupUnavailable = false;
+      PantryProductSuggestion? product;
+      var sourceName = 'Open Food Facts';
+      var sourceLink = 'https://world.openfoodfacts.org/product/$code';
+      try {
+        product = await PantryCatalog.lookup(code);
+      } on PantryCatalogUnavailable {
+        lookupUnavailable = true;
+      }
+      if (!mounted) return;
+      if (product == null && offerFallback) {
+        try {
+          final fallback = await PantryUpcCatalog.lookup(code);
+          if (fallback != null) {
+            product = PantryProductSuggestion(name: fallback.title, brand: fallback.brand);
+            sourceName = 'UPCitemdb';
+            sourceLink = 'https://www.upcitemdb.com/upc/$code';
+          }
+        } catch (_) {
+          lookupUnavailable = true;
+        }
+      }
       if (!mounted) return;
       var filled = false;
       if (product != null) {
-        if (_name.text.trim().isEmpty && product.name.isNotEmpty) {
+        if (_name.text.trim().isEmpty && product.name.isNotEmpty && product.name.length <= 120) {
           _name.text = product.name;
+          _suggestCategory(_name.text);
           filled = true;
         }
         if (_brand.text.trim().isEmpty && product.brand.isNotEmpty) {
@@ -740,26 +985,96 @@ class _PantryEditorState extends State<_PantryEditor> {
       }
       setState(() {
         _lookingUp = false;
-        _lastLookupKey = key;
+        _lastLookupKey = lookupUnavailable && product == null ? null : key;
+        _offerFallbacks = product == null && offerFallback;
+        if (product != null) {
+          _catalogTitle = product.name.isNotEmpty ? product.name : [product.brand, product.packageSize].join(' ').trim();
+          _manufacturerUrl = sourceLink;
+          _manufacturerIdentity = _draftIdentity;
+          _websiteLabel = product.fields;
+          _webReviewPending = true;
+        }
         _catalogMessage = product == null
-            ? 'No match in Open Food Facts. You can still enter it manually.'
+            ? lookupUnavailable
+                ? 'Online lookup unavailable. Scan the label, use a product link, or retry.'
+                : 'No exact barcode match. Scan the front label, import a product page, or enter the details.'
             : filled
-                ? 'Suggestions from Open Food Facts. Check the brand and size against the label before saving.'
-                : 'Open Food Facts found a match. Your entered details were kept.';
+                ? 'Suggestions from $sourceName. Check the brand and size against the label before saving.'
+                : '$sourceName found a match. Your entered details were kept.';
       });
     } on PantryCatalogUnavailable {
       if (mounted) {
         setState(() {
           _lookingUp = false;
-          _catalogMessage = 'Online lookup unavailable. Retry or enter the details manually.';
+          _offerFallbacks = offerFallback;
+        _catalogMessage = 'Online lookup unavailable. Retry, scan the label, or use a product link.';
         });
       }
     }
   }
 
+  void _suggestCategory(String text) {
+    if (!_categoryEdited && (widget.item?.category.isEmpty ?? true)) {
+      _category.text = suggestPantryCategory(text);
+    }
+  }
+
+  Future<void> _aiProductLookup() {
+    final identity = _draftIdentity;
+    final prompt = [
+      'Find the public product page for this exact packaged food.',
+      'Confirm the brand, package size and barcode. Prefer the manufacturer; give a direct HTTPS URL.',
+      'Quote only published ingredient, nutrition and allergen facts or explicit free-from claims. '
+          'Do not infer that an allergen is absent or that this product is safe. '
+          'Flag mismatches or missing information separately.',
+      if (identity.name.isNotEmpty) 'Product: ${identity.name}',
+      if (identity.brand.isNotEmpty) 'Brand: ${identity.brand}',
+      if (identity.packageSize.isNotEmpty) 'Size: ${identity.packageSize}',
+      if (identity.barcode.isNotEmpty) 'Barcode: ${identity.barcode}',
+    ].join('\n');
+    return openRecipeLookup(context, prompt, product: true);
+  }
+
+  Future<void> _importProductPage() async {
+    final link = await showDialog<String>(context: context, builder: (_) =>
+        _ProductLinkInput(initial: _manufacturerUrl));
+    if (!mounted || link == null) return;
+    setState(() { _lookingUp = true; _catalogMessage = null; });
+    try {
+      final result = await PantryManufacturerImport.load(link, expectedBarcode: _barcode.text);
+      if (!mounted) return;
+      final expected = pantryBarcodeKey(_barcode.text);
+      final found = pantryBarcodeKey(result.barcode);
+      if ((expected != null && found != null && expected != found) ||
+          (result.requiresBarcodeMatch && expected != found)) {
+        throw const FormatException('The published barcode does not match this package.');
+      }
+      if (_name.text.trim().isEmpty) {
+        _name.text = result.title;
+        _suggestCategory(result.title);
+      }
+      if (_packageSize.text.trim().isEmpty) _packageSize.text = result.size;
+      if (_barcode.text.trim().isEmpty && found != null) _barcode.text = result.barcode;
+      setState(() {
+        _manufacturerUrl = link;
+        _manufacturerIdentity = _draftIdentity;
+        _websiteLabel = result.fields;
+        _catalogTitle = result.title;
+        _webReviewPending = true;
+        _catalogMessage = 'Website details added to the draft. Save to add them to the Home review list.';
+      });
+    } catch (error) {
+      if (mounted) setState(() => _catalogMessage = error is FormatException
+          ? error.message : 'Could not import this page. Try another product page or scan the label.');
+    } finally {
+      if (mounted) setState(() => _lookingUp = false);
+    }
+  }
+
   Future<void> _save() async {
     if (_saving || _lookingUp || _readingLabel || !_form.currentState!.validate()) return;
-    if (_manufacturerUrl.isNotEmpty && _manufacturerIdentity != _draftIdentity) {
+    if (_manufacturerUrl.isNotEmpty && _manufacturerIdentity != _draftIdentity &&
+        (!_webReviewPending || _manufacturerIdentity.barcode != _draftIdentity.barcode)) {
       setState(() => _error = 'Product details changed. Recheck or remove the manufacturer link before saving.');
       return;
     }
@@ -767,11 +1082,12 @@ class _PantryEditorState extends State<_PantryEditor> {
     try {
       final db = await PantryStore.open(householdId: widget.householdId);
       db.put(PantryItem(id: widget.item?.id, name: _name.text, quantity: _parseAmount()!,
-          unit: _unit.text, location: _location.text, expiry: _expiry, barcode: _barcode.text,
+          unit: _unit.text, location: _location.text, category: _category.text,
+          expiry: _expiry, barcode: _barcode.text,
           packageSize: _packageSize.text, brand: _brand.text,
           manufacturerUrl: _manufacturerUrl,
-          manufacturerLabel: _manufacturerUrl == widget.item?.manufacturerUrl
-              ? widget.item?.manufacturerLabel ?? const {} : const {},
+          manufacturerLabel: _websiteLabel, catalogTitle: _catalogTitle,
+          webReviewPending: _webReviewPending,
           printedLabel: _printed.map((field, controller) => MapEntry(field, controller.text))));
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
@@ -816,10 +1132,25 @@ class _PantryEditorState extends State<_PantryEditor> {
                 ? null : _lookupProduct,
             child: Text(_lookingUp ? 'Looking up…' : 'Look up online'),
           ),
-          if (_catalogMessage != null)
-            Semantics(liveRegion: true, child: Text(_catalogMessage!)),
         ],
+        if (_catalogMessage != null)
+          Semantics(liveRegion: true, child: Text(_catalogMessage!)),
+        if (_offerFallbacks)
+          Wrap(spacing: 8, children: [
+            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+              TextButton.icon(
+                onPressed: _readingLabel ? null : () => _scanPrintedLabel(startPanel: PantryPackagePanel.front),
+                icon: const Icon(Icons.document_scanner_outlined),
+                label: const Text('Scan front label'),
+              ),
+            TextButton.icon(
+              onPressed: _readingLabel ? null : _importProductPage,
+              icon: const Icon(Icons.language),
+              label: const Text('Import product page'),
+            ),
+          ]),
         TextFormField(controller: _name, maxLength: 120, enabled: !_saving,
+          onChanged: _suggestCategory,
           decoration: const InputDecoration(labelText: 'Item name'),
           validator: (value) => value == null || value.trim().isEmpty ? 'Enter an item name' : null),
         TextFormField(controller: _quantity, enabled: !_saving, keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -829,11 +1160,19 @@ class _PantryEditorState extends State<_PantryEditor> {
           decoration: const InputDecoration(labelText: 'Unit', hintText: 'e.g. oz, jars')),
         TextFormField(controller: _location, enabled: !_saving, maxLength: 80,
           decoration: const InputDecoration(labelText: 'Storage location', hintText: 'e.g. fridge')),
+        TextFormField(controller: _category, enabled: !_saving, maxLength: 60,
+          onChanged: (_) => _categoryEdited = true,
+          decoration: const InputDecoration(labelText: 'Category', hintText: 'e.g. Spices & seasonings')),
         Wrap(
           spacing: 8,
           children: [
-            TextButton(onPressed: _saving || _readingLabel ? null : _date,
+            TextButton(onPressed: _saving || _readingLabel ? null : _typeDate,
               child: Text(_expiry ?? 'Add expiry date')),
+            IconButton(
+              onPressed: _saving || _readingLabel ? null : _date,
+              tooltip: 'Choose expiry date on calendar',
+              icon: const Icon(Icons.calendar_today_outlined),
+            ),
             if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
               OutlinedButton.icon(
                 onPressed: _saving || _readingLabel || _lookingUp ? null : _scanDate,
@@ -874,8 +1213,19 @@ class _PantryEditorState extends State<_PantryEditor> {
           icon: const Icon(Icons.link),
           label: Text(_manufacturerUrl.isEmpty ? 'Find or add manufacturer page' : 'Edit manufacturer link'),
         ),
+        if (!_offerFallbacks)
+          TextButton.icon(
+            onPressed: _saving || _lookingUp || _readingLabel ? null : _importProductPage,
+            icon: const Icon(Icons.language),
+            label: const Text('Import product page'),
+          ),
+        TextButton.icon(
+          onPressed: _saving || _lookingUp || _readingLabel ? null : _aiProductLookup,
+          icon: const Icon(Icons.search),
+          label: const Text('Look up product with AI'),
+        ),
         if (PantryManufacturerSource.productPage(_manufacturerUrl) case final page?)
-          Text('Manufacturer link: ${page.host}'),
+          Text('Website source: ${page.host}'),
         ExpansionTile(
           title: const Text('Printed package details'),
           subtitle: const Text('Nutrition, ingredients, claims and directions'),
@@ -909,13 +1259,45 @@ class _PantryEditorState extends State<_PantryEditor> {
 }
 
 
+class _ProductLinkInput extends StatefulWidget {
+  const _ProductLinkInput({required this.initial});
+  final String initial;
+
+  @override
+  State<_ProductLinkInput> createState() => _ProductLinkInputState();
+}
+
+class _ProductLinkInputState extends State<_ProductLinkInput> {
+  late String _link = widget.initial;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Import product page'),
+    content: TextFormField(
+      initialValue: _link,
+      keyboardType: TextInputType.url,
+      decoration: const InputDecoration(labelText: 'Exact product page URL', hintText: 'https://…'),
+      onChanged: (value) => setState(() => _link = value),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(
+        onPressed: PantryManufacturerSource.productPage(_link) == null
+            ? null : () => Navigator.pop(context, _link.trim()),
+        child: const Text('Read product page'),
+      ),
+    ],
+  );
+}
+
 String? _barcodeError(String? value) {
   if (value == null || value.trim().isEmpty) return null;
   return pantryBarcodeKey(value) == null ? 'Check all the digits on the barcode' : null;
 }
 
 class _BarcodeInput extends StatefulWidget {
-  const _BarcodeInput();
+  const _BarcodeInput({this.online = false});
+  final bool online;
 
   @override
   State<_BarcodeInput> createState() => _BarcodeInputState();
@@ -932,14 +1314,17 @@ class _BarcodeInputState extends State<_BarcodeInput> {
   }
 
   void _submit() {
-    if (_form.currentState!.validate()) Navigator.pop(context, _code.text.trim());
+    if (_form.currentState!.validate()) {
+      Navigator.pop(context, (code: _code.text.trim(), scanned: false));
+    }
   }
 
   Future<void> _scan() async {
     final code = await Navigator.of(context).push<String>(
       MaterialPageRoute(builder: (context) => const _BarcodeCamera()),
     );
-    if (mounted && code != null) _code.text = code;
+    if (!mounted || code == null || code.isEmpty) return;
+    Navigator.pop(context, (code: code, scanned: true));
   }
 
   @override
@@ -951,7 +1336,14 @@ class _BarcodeInputState extends State<_BarcodeInput> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Searches your pantry only. If there’s no match, you can name the item and save it.'),
+            Text(widget.online
+                ? 'Checks your pantry, then sends only the barcode to Open Food Facts or UPCitemdb.'
+                : 'Typed barcodes search your pantry. Camera scans also check online catalogs.'),
+            if (widget.online)
+              TextButton(
+                onPressed: () => Navigator.pop(context, (code: _BarcodeCamera.manualProduct, scanned: false)),
+                child: const Text('Continue without a barcode'),
+              ),
             if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
               TextButton.icon(
                 onPressed: _scan,
@@ -982,16 +1374,22 @@ class _BarcodeInputState extends State<_BarcodeInput> {
 
 class _BarcodeCamera extends StatefulWidget {
   const _BarcodeCamera();
+  static const manualProduct = 'manual-product';
 
   @override
   State<_BarcodeCamera> createState() => _BarcodeCameraState();
 }
 
 class _BarcodeCameraState extends State<_BarcodeCamera> with WidgetsBindingObserver {
+  static const _formats = [
+    BarcodeFormat.ean8, BarcodeFormat.ean13, BarcodeFormat.upcA, BarcodeFormat.upcE,
+    BarcodeFormat.itf,
+  ];
   final _camera = MobileScannerController(
-    formats: const [BarcodeFormat.ean8, BarcodeFormat.ean13, BarcodeFormat.upcA],
+    formats: _formats, autoZoom: true, cameraResolution: const Size(1280, 720),
   );
-  var _returned = false;
+  var _returned = false, _readingPhoto = false;
+  bool _readNeedsRetry = false;
 
   @override
   void initState() {
@@ -1028,27 +1426,81 @@ class _BarcodeCameraState extends State<_BarcodeCamera> with WidgetsBindingObser
     super.dispose();
   }
 
-  void _detect(BarcodeCapture capture) {
-    if (_returned || !mounted || ModalRoute.of(context)?.isCurrent != true) return;
+  String? _code(BarcodeCapture capture) {
+    final codes = <String, String>{};
     for (final barcode in capture.barcodes) {
-      final code = barcode.rawValue;
-      if (code != null && pantryBarcodeKey(code) != null) {
-        _returned = true;
-        Navigator.pop(context, code);
-        return;
+      final raw = barcode.rawValue;
+      if (raw == null || (barcode.format == BarcodeFormat.itf && raw.length != 14)) continue;
+      final code = pantryScannedBarcode(raw, compressedUpc: barcode.format == BarcodeFormat.upcE);
+      if (code != null) codes[pantryBarcodeKey(code)!] = code;
+    }
+    return codes.length == 1 ? codes.values.single : null;
+  }
+
+  void _detect(BarcodeCapture capture) {
+    if (_returned || _readingPhoto || !mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final code = _code(capture);
+    if (code != null) {
+      _finish(code);
+    } else if (!_readNeedsRetry && capture.barcodes.isNotEmpty) {
+      setState(() => _readNeedsRetry = true);
+    }
+  }
+
+  void _finish(String result) {
+    _returned = true;
+    Navigator.pop(context, result);
+  }
+
+  Future<void> _scanPhoto() async {
+    if (_readingPhoto) return;
+    setState(() => _readingPhoto = true);
+    try {
+      final photo = await ImagePicker().pickImage(source: ImageSource.gallery);
+      if (!mounted || photo == null) return;
+      final result = await _camera.analyzeImage(photo.path, formats: _formats);
+      if (!mounted) return;
+      final code = result == null ? null : _code(result);
+      if (code == null) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Could not read one barcode. Enter the digits or scan the package label.'),
+        ));
+      } else {
+        _finish(code);
       }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Could not read this photo. Try a clearer photo or enter the digits.'),
+        ));
+      }
+    } finally {
+      if (mounted && !_returned) setState(() => _readingPhoto = false);
+    }
+  }
+
+  Future<void> _torch() async {
+    try {
+      await _camera.toggleTorch();
+    } on MobileScannerException {
+      // Manual and photo entry are available when the torch cannot be enabled.
     }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Scan a product barcode')),
+    appBar: AppBar(title: const Text('Scan a product barcode'), actions: [
+      IconButton(icon: const Icon(Icons.flashlight_on_outlined), tooltip: 'Toggle flashlight',
+          onPressed: _readingPhoto ? null : _torch),
+    ]),
     body: SafeArea(
       child: Column(
         children: [
           Expanded(child: MobileScanner(
             controller: _camera,
             onDetect: _detect,
+            useAppLifecycleState: false,
+            tapToFocus: true,
             errorBuilder: (context, error) => const Center(
               child: Padding(
                 padding: EdgeInsets.all(16),
@@ -1056,14 +1508,26 @@ class _BarcodeCameraState extends State<_BarcodeCamera> with WidgetsBindingObser
               ),
             ),
           )),
-          const Padding(
-            padding: EdgeInsets.all(12),
-            child: Text('Center a UPC-A, EAN-8 or EAN-13 barcode in the camera.'),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Semantics(liveRegion: true, child: Text(_readNeedsRetry
+                ? 'Barcode seen but not accepted. Center one full barcode, or use the digits or package photo.'
+                : 'Center one barcode and tap to focus. Online lookup sends only the barcode to the product catalogs.')),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Enter digits instead'),
-          ),
+          Wrap(alignment: WrapAlignment.center, children: [
+            TextButton(
+              onPressed: _readingPhoto ? null : _scanPhoto,
+              child: Text(_readingPhoto ? 'Reading photo…' : 'Read barcode from photo'),
+            ),
+            TextButton(
+              onPressed: _readingPhoto ? null : () => _finish(''),
+              child: const Text('Enter digits instead'),
+            ),
+            TextButton(
+              onPressed: _readingPhoto ? null : () => _finish(_BarcodeCamera.manualProduct),
+              child: const Text('Continue without barcode'),
+            ),
+          ]),
         ],
       ),
     ),

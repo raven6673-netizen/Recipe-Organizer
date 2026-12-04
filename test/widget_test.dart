@@ -21,7 +21,7 @@ void main() {
     await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Pantry')));
     await tester.pumpAndSettle();
     expect(find.text('Add pantry item'), findsOneWidget);
-    await tester.tap(find.text('Add pantry item'));
+    await tester.tap(find.text('Enter item manually'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextFormField, 'Item name'), 'Test oats');
     await tester.enterText(find.widgetWithText(TextFormField, 'Quantity'), '2.5');
@@ -30,7 +30,8 @@ void main() {
     await tester.tap(find.text('Save item'));
     await tester.pumpAndSettle();
     expect(find.text('Test oats'), findsOneWidget);
-    expect(find.text('2.5 • Top shelf'), findsOneWidget);
+    expect(find.text('On shelf: 2.5'), findsOneWidget);
+    expect(find.text('Top shelf'), findsOneWidget);
   });
 
   testWidgets('Manual barcode lookup opens the saved item without changing stock', (tester) async {

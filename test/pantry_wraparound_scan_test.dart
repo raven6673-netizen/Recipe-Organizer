@@ -120,7 +120,7 @@ void main() {
       await tester.pumpAndSettle();
     }
     await tester.pumpAndSettle();
-    await tap('Add pantry item');
+    await tap('Enter item manually');
     await tester.enterText(find.widgetWithText(TextFormField, 'Item name'), 'Test can');
     await tester.enterText(find.widgetWithText(TextFormField, 'Quantity'), '1');
     await tap('Scan package label');

@@ -19,6 +19,22 @@ class PantryLabelOptions {
       if (line.length <= 120) unique.add(line);
     }
     textLines.addAll(unique.take(40));
+    final groups = <String>{};
+    bool wordLine(String line) => line.length <= 65 &&
+        RegExp(r"[A-Za-zÀ-ÿ]").hasMatch(line) &&
+        !_net.hasMatch(line) && !_nutrition.hasMatch(line) &&
+        _wholeAmount(line) == null && PantryPrintedLabel.frontClaims(line).isEmpty;
+    for (var start = 0; start < lines.length && groups.length < 45; start++) {
+      if (!wordLine(lines[start])) continue;
+      var group = lines[start];
+      for (var end = start + 1; end < lines.length && end <= start + 3; end++) {
+        if (!wordLine(lines[end])) break;
+        group = '$group ${lines[end]}';
+        if (group.length > 120) break;
+        if (!unique.contains(group)) groups.add(group);
+      }
+    }
+    groupedLines.addAll(groups.take(45));
     final explicit = <String>{};
     final fallback = <String>{};
     for (var i = 0; i < lines.length; i++) {
@@ -71,6 +87,7 @@ class PantryLabelOptions {
   }
 
   final List<String> textLines = [];
+  final List<String> groupedLines = [];
   final List<String> sizes = [];
   String? printedSize;
   late final String claimText;
@@ -153,6 +170,7 @@ class _PantryLabelReviewState extends State<PantryLabelReview> {
 
   Widget _picker(String label, String? value, Iterable<String> options,
       ValueChanged<String?> changed) {
+    final choices = <String>{...options};
     return InputDecorator(
       decoration: InputDecoration(labelText: label),
       child: DropdownButtonHideUnderline(
@@ -162,7 +180,7 @@ class _PantryLabelReviewState extends State<PantryLabelReview> {
           onChanged: changed,
           items: [
             const DropdownMenuItem(value: '', child: Text('Keep draft unchanged')),
-            for (final line in options)
+            for (final line in choices)
               DropdownMenuItem(
                 value: line, child: Text(line, maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
@@ -181,14 +199,14 @@ class _PantryLabelReviewState extends State<PantryLabelReview> {
     title: const Text('Review package label'),
     content: SingleChildScrollView(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('Pick the text that matches the package. You can edit it before saving.'),
+        const Text('Pick a line or a group of adjacent lines. You can edit them before saving.'),
         _picker('Printed package size', _size, widget.options.sizes, (value) {
           setState(() => _size = value);
         }),
-        _picker('Printed brand', _brand, widget.options.textLines.where((line) => line.length <= 80), (value) {
+        _picker('Printed brand', _brand, [...widget.options.groupedLines, ...widget.options.textLines].where((line) => line.length <= 80), (value) {
           setState(() => _brand = value);
         }),
-        _picker('Printed product name', _name, widget.options.textLines, (value) {
+        _picker('Printed product name', _name, [...widget.options.groupedLines, ...widget.options.textLines], (value) {
           setState(() => _name = value);
         }),
         CheckboxListTile(

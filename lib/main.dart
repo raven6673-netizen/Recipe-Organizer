@@ -311,6 +311,8 @@ class _KitchenHomeState extends State<KitchenHome> {
           ),
           if (households.ready && selected == 0)
             ContinueCooking(key: ValueKey(id), householdId: id),
+          if (households.ready && selected == 0)
+            PantryWebReviewHome(key: ValueKey(('pantry-web-review', id)), householdId: id),
           if (selected == 0) ...[
             Card(color: theme.colorScheme.primaryContainer, child: Padding(
               padding: const EdgeInsets.all(24),

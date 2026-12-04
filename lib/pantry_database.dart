@@ -34,14 +34,15 @@ class PantryItem {
   const PantryItem({this.id, required this.name, required this.quantity,
     this.unit = '', this.location = '', this.expiry, this.barcode, this.packageSize = '', this.brand = '',
     this.manufacturerUrl = '', this.manufacturerLabel = const {}, this.printedLabel = const {},
-    this.catalogTitle = ''});
+    this.catalogTitle = '', this.category = '', this.webReviewPending = false});
 
   final int? id;
   final String name, unit, location, packageSize, brand, manufacturerUrl;
   final double quantity;
   final String? expiry, barcode;
   final Map<PantryLabelField, String> printedLabel, manufacturerLabel;
-  final String catalogTitle;
+  final String catalogTitle, category;
+  final bool webReviewPending;
 
   /// Keep both saved sources intact. A package scan can cover only one panel,
   /// so resolve Nutrition Facts and ingredients separately.
@@ -87,7 +88,7 @@ class PantryItem {
   }
 
   bool matches(String query) {
-    final text = '$name $brand $location $unit ${barcode ?? ''}'.toLowerCase();
+    final text = '$name $brand $location $category $unit ${barcode ?? ''}'.toLowerCase();
     return query.trim().toLowerCase().split(RegExp(r'\s+')).every(text.contains);
   }
 }
@@ -109,7 +110,9 @@ class PantryDatabase {
         manufacturer_url TEXT NOT NULL DEFAULT '',
         manufacturer_label TEXT NOT NULL DEFAULT '{}',
         printed_label TEXT NOT NULL DEFAULT '{}',
-        catalog_title TEXT NOT NULL DEFAULT ''
+        catalog_title TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT '',
+        web_review_pending INTEGER NOT NULL DEFAULT 0
       )
     ''');
     database.execute('BEGIN IMMEDIATE');
@@ -140,6 +143,16 @@ class PantryDatabase {
       if (!columns.contains('catalog_title')) {
         database.execute("ALTER TABLE pantry_items ADD COLUMN catalog_title TEXT NOT NULL DEFAULT ''");
       }
+      if (!columns.contains('category')) {
+        database.execute("ALTER TABLE pantry_items ADD COLUMN category TEXT NOT NULL DEFAULT ''");
+      }
+      if (!columns.contains('web_review_pending')) {
+        database.execute('ALTER TABLE pantry_items ADD COLUMN web_review_pending INTEGER NOT NULL DEFAULT 0');
+        database.execute("""
+          UPDATE pantry_items SET web_review_pending=1
+          WHERE catalog_title<>'' OR manufacturer_label<>'{}'
+        """);
+      }
       database.execute('CREATE INDEX IF NOT EXISTS pantry_barcode_lookup ON pantry_items(barcode_key)');
       database.execute('COMMIT');
     } catch (_) {
@@ -157,8 +170,10 @@ class PantryDatabase {
     final expiry = item.expiry;
     final packageSize = item.packageSize.trim();
     final brand = item.brand.trim();
+    final category = item.category.trim();
+    final catalogTitle = item.catalogTitle.trim();
     if (name.isEmpty || name.length > 120 || unit.length > 40 ||
-        location.length > 80 || packageSize.length > 80 || brand.length > 80 || !item.quantity.isFinite || item.quantity < 0 ||
+        location.length > 80 || category.length > 60 || catalogTitle.length > 200 || packageSize.length > 80 || brand.length > 80 || !item.quantity.isFinite || item.quantity < 0 ||
         item.quantity > 1000000000 || (expiry != null && !PantryItem.validDateKey(expiry))) {
       throw const FormatException('Invalid pantry item.');
     }
@@ -172,29 +187,34 @@ class PantryDatabase {
     if (manufacturer.isNotEmpty && page == null) {
       throw const FormatException('Invalid manufacturer product link.');
     }
+    final web = page == null ? const <PantryLabelField, String>{} : item.manufacturerLabel;
     final values = [name, item.quantity, unit, location, expiry,
       if (key != null) barcode else null, key, packageSize, brand, page?.toString() ?? '',
-      PantryPrintedLabel.encode(page == null ? const {} : item.manufacturerLabel),
-      PantryPrintedLabel.encode(item.printedLabel)];
+      PantryPrintedLabel.encode(web), PantryPrintedLabel.encode(item.printedLabel),
+      category, catalogTitle,
+      item.webReviewPending && (catalogTitle.isNotEmpty || web.isNotEmpty) ? 1 : 0];
     if (item.id == null) {
-      database.execute('INSERT INTO pantry_items (name,quantity,unit,location,expiry,barcode,barcode_key,package_size,brand,manufacturer_url,manufacturer_label,printed_label) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', values);
+      database.execute('INSERT INTO pantry_items (name,quantity,unit,location,expiry,barcode,barcode_key,package_size,brand,manufacturer_url,manufacturer_label,printed_label,category,catalog_title,web_review_pending) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', values);
     } else {
       database.execute('''
         UPDATE pantry_items
           SET name=?,quantity=?,unit=?,location=?,expiry=?,barcode=?,barcode_key=?,
           package_size=?,brand=?,manufacturer_url=?,manufacturer_label=?,printed_label=?,
-          catalog_title=CASE WHEN barcode_key IS ? THEN catalog_title ELSE '' END
+          category=?,
+          catalog_title=CASE WHEN ?<>'' THEN ? WHEN barcode_key IS ? THEN catalog_title ELSE '' END,
+          web_review_pending=CASE WHEN ?=1 THEN 1
+            WHEN ?='' AND barcode_key IS ? AND manufacturer_label=? THEN web_review_pending ELSE 0 END
           WHERE id=?
-      ''', [...values, key, item.id]);
+      ''', [...values.take(13), catalogTitle, catalogTitle, key, values.last,
+        catalogTitle, key, PantryPrintedLabel.encode(web), item.id]);
     }
   }
 
   void saveManufacturerLabel(int id, String link, Map<PantryLabelField, String> fields) {
-    if (fields[PantryLabelField.nutrition]?.trim().isNotEmpty != true ||
-        fields[PantryLabelField.ingredients]?.trim().isNotEmpty != true) {
+    if (PantryPrintedLabel.encode(fields) == '{}') {
       throw const FormatException('Incomplete manufacturer label.');
     }
-    database.execute('UPDATE pantry_items SET manufacturer_label=? WHERE id=? AND manufacturer_url=?',
+    database.execute('UPDATE pantry_items SET manufacturer_label=?,web_review_pending=1 WHERE id=? AND manufacturer_url=?',
         [PantryPrintedLabel.encode(fields), id, link]);
     if (database.select('SELECT changes() AS count').single['count'] != 1) {
       throw StateError('The product link changed before the website label was saved.');
@@ -226,7 +246,7 @@ class PantryDatabase {
       UPDATE pantry_items SET
         catalog_title=COALESCE(?,catalog_title),
         manufacturer_url=COALESCE(?,manufacturer_url),
-        manufacturer_label=COALESCE(?,manufacturer_label)
+        manufacturer_label=COALESCE(?,manufacturer_label),web_review_pending=1
       WHERE id=? AND barcode_key=? AND manufacturer_url=?
     ''', [
       catalogTitle, manufacturer?.link,
@@ -235,6 +255,20 @@ class PantryDatabase {
     ]);
     if (database.select('SELECT changes() AS count').single['count'] != 1) {
       throw StateError('The saved barcode or manufacturer link changed.');
+    }
+  }
+
+  void confirmWebReview(PantryItem snapshot) {
+    database.execute("""
+      UPDATE pantry_items SET web_review_pending=0
+      WHERE id=? AND web_review_pending=1 AND name=? AND brand=? AND package_size=?
+        AND barcode IS ? AND manufacturer_url=? AND manufacturer_label=?
+        AND printed_label=? AND catalog_title=?
+    """, [snapshot.id, snapshot.name, snapshot.brand, snapshot.packageSize,
+      snapshot.barcode, snapshot.manufacturerUrl, PantryPrintedLabel.encode(snapshot.manufacturerLabel),
+      PantryPrintedLabel.encode(snapshot.printedLabel), snapshot.catalogTitle]);
+    if (database.select('SELECT changes() AS count').single['count'] != 1) {
+      throw StateError('The pantry item changed before the comparison was confirmed.');
     }
   }
 
@@ -249,6 +283,9 @@ class PantryDatabase {
     'ORDER BY name COLLATE NOCASE,id',
   );
 
+  int pendingWebCount() => database.select(
+      'SELECT count(*) AS count FROM pantry_items WHERE web_review_pending=1').single['count'] as int;
+
   List<PantryItem> load() => _items();
 
   List<PantryItem> findBarcode(String barcode) {
@@ -257,7 +294,7 @@ class PantryDatabase {
   }
 
   List<PantryItem> _items([String? key]) => database.select(
-    'SELECT id,name,quantity,unit,location,expiry,barcode,package_size,brand,manufacturer_url,manufacturer_label,printed_label,catalog_title FROM pantry_items'
+    'SELECT id,name,quantity,unit,location,expiry,barcode,package_size,brand,manufacturer_url,manufacturer_label,printed_label,catalog_title,category,web_review_pending FROM pantry_items'
     '${key == null ? '' : ' WHERE barcode_key=?'} ORDER BY name COLLATE NOCASE,id',
     key == null ? [] : [key],
   ).map((row) => PantryItem(
@@ -274,6 +311,8 @@ class PantryDatabase {
     manufacturerLabel: PantryPrintedLabel.decode(row['manufacturer_label'] as String),
     printedLabel: PantryPrintedLabel.decode(row['printed_label'] as String),
     catalogTitle: row['catalog_title'] as String,
+    category: row['category'] as String,
+    webReviewPending: row['web_review_pending'] == 1,
   )).toList();
 
   void remove(int id) => database.execute('DELETE FROM pantry_items WHERE id=?', [id]);

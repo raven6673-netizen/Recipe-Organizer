@@ -3,13 +3,16 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'pantry_database.dart';
+import 'pantry_printed_label.dart';
 
 class PantryProductSuggestion {
-  const PantryProductSuggestion({this.name = '', this.packageSize = '', this.brand = ''});
+  const PantryProductSuggestion({this.name = '', this.packageSize = '', this.brand = '',
+    this.fields = const {}});
 
   final String name;
   final String packageSize;
   final String brand;
+  final Map<PantryLabelField, String> fields;
 }
 
 class PantryCatalogUnavailable implements Exception {
@@ -45,7 +48,7 @@ class PantryCatalog {
     final uri = Uri.https(
       'world.openfoodfacts.org',
       '/api/v2/product/$barcode.json',
-      {'fields': 'code,product_name,quantity,brands'},
+      {'fields': 'code,product_name,quantity,brands,ingredients_text_en,ingredients_text,labels_tags,allergens_tags,traces_tags,nutriments,serving_size'},
     );
     final request = await client.getUrl(uri);
     request.followRedirects = false;
@@ -85,7 +88,56 @@ class PantryCatalog {
     final size = _displayText(product['quantity'], 80);
     final brand = _displayText(product['brands'], 80);
     if (name.isEmpty && size.isEmpty && brand.isEmpty) return null;
-    return PantryProductSuggestion(name: name, packageSize: size, brand: brand);
+    final ingredients = _displayText(product['ingredients_text_en'] ?? product['ingredients_text'],
+        PantryPrintedLabel.maxLength);
+    final contains = _allergens(product['allergens_tags']);
+    final traces = _allergens(product['traces_tags']);
+    final labels = product['labels_tags'];
+    final claims = [
+      if (labels is List && labels.contains('en:gluten-free')) 'Gluten-free.',
+      if (contains.isNotEmpty) 'Contains: ${contains.join(', ')}.',
+      if (traces.isNotEmpty) 'May contain: ${traces.join(', ')}.',
+    ].join('\n');
+    final nutrition = _nutrition(product);
+    return PantryProductSuggestion(name: name, packageSize: size, brand: brand, fields: {
+      if (ingredients.isNotEmpty) PantryLabelField.ingredients: ingredients,
+      if (claims.isNotEmpty) PantryLabelField.claims: claims,
+      if (nutrition.isNotEmpty) PantryLabelField.nutrition: nutrition,
+    });
+  }
+
+  static List<String> _allergens(Object? tags) {
+    if (tags is! List) return const [];
+    return [
+      for (final tag in tags.take(30))
+        if (tag is String && RegExp(r'^en:[a-z]+(?:-[a-z]+)*$').hasMatch(tag))
+          tag.substring(3).replaceAll('-', ' '),
+    ];
+  }
+
+  static String _nutrition(Map product) {
+    final data = product['nutriments'];
+    if (data is! Map) return '';
+    final serving = _displayText(product['serving_size'], 80);
+    final kcal = data[serving.isEmpty ? 'energy-kcal_100g' : 'energy-kcal_serving'];
+    if (kcal is! num || !kcal.isFinite || kcal < 0) return '';
+    // Only display amounts whose unit and measurement basis are explicit.
+    final suffix = serving.isEmpty ? '_100g' : '_serving';
+    final lines = [
+      'Serving size: ${serving.isEmpty ? '100 g' : serving}',
+      'Calories ${kcal == kcal.roundToDouble() ? kcal.toInt() : kcal}',
+    ];
+    for (final (key, label, unit) in [
+      ('fat', 'Total Fat', 'g'), ('saturated-fat', 'Saturated Fat', 'g'),
+      ('carbohydrates', 'Total Carbohydrate', 'g'), ('fiber', 'Dietary Fiber', 'g'),
+      ('sugars', 'Total Sugars', 'g'), ('proteins', 'Protein', 'g'),
+    ]) {
+      final amount = data['$key$suffix'];
+      if (amount is num && amount.isFinite && amount >= 0 && data['${key}_unit'] == unit) {
+        lines.add('$label $amount $unit');
+      }
+    }
+    return lines.join('\n');
   }
 
   static String _displayText(Object? value, int limit) {

@@ -31,11 +31,11 @@ String recipeLookupPrompt(Iterable<String> pantryNames) {
   ].join('\n');
 }
 
-Future<void> openRecipeLookup(BuildContext context, String prompt) async {
+Future<void> openRecipeLookup(BuildContext context, String prompt, {bool product = false}) async {
   final selection =
       await showDialog<({String prompt, _RecipeLookupProvider provider})>(
     context: context,
-    builder: (_) => _RecipeLookupDialog(prompt: prompt),
+    builder: (_) => _RecipeLookupDialog(prompt: prompt, product: product),
   );
   if (selection == null || !context.mounted) return;
 
@@ -58,8 +58,9 @@ Future<void> openRecipeLookup(BuildContext context, String prompt) async {
 }
 
 class _RecipeLookupDialog extends StatefulWidget {
-  const _RecipeLookupDialog({required this.prompt});
+  const _RecipeLookupDialog({required this.prompt, required this.product});
   final String prompt;
+  final bool product;
 
   @override
   State<_RecipeLookupDialog> createState() => _RecipeLookupDialogState();
@@ -70,22 +71,23 @@ class _RecipeLookupDialogState extends State<_RecipeLookupDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Look up recipes with AI'),
+        title: Text(widget.product ? 'Look up a product with AI' : 'Look up recipes with AI'),
         scrollable: true,
         content: SizedBox(
           width: 540,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                  'Review what you want to share, then paste the copied prompt in your signed-in account. Bring a recipe link back with Import from website.'),
+              Text(widget.product
+                  ? 'Review what you want to share. Paste the copied prompt in your signed-in account, then bring back an exact product URL.'
+                  : 'Review what you want to share, then paste the copied prompt in your signed-in account. Bring a recipe link back with Import from website.'),
               const SizedBox(height: 12),
               TextFormField(
                 initialValue: _prompt,
                 onChanged: (value) => setState(() => _prompt = value),
-                decoration: const InputDecoration(
-                  labelText: 'Recipe lookup prompt',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: widget.product ? 'Product lookup prompt' : 'Recipe lookup prompt',
+                  border: const OutlineInputBorder(),
                 ),
                 minLines: 4,
                 maxLines: 9,
