@@ -14,7 +14,7 @@ class GroceryChecklistPage extends StatefulWidget {
 
 class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
   late Future<GroceryWeek> _items = widget.store.load(widget.monday);
-  bool _busy = false;
+  bool _busy = false, _hideChecked = false;
 
   void _reload() => setState(() => _items = widget.store.load(widget.monday));
 
@@ -103,6 +103,14 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
           final result = snapshot.data;
           final copyText = result == null || snapshot.connectionState != ConnectionState.done
               ? '' : remainingGroceryText(result);
+          final lines = result?.lines ?? const <GroceryLine>[];
+          final extras = result?.extras ?? const <GroceryExtra>[];
+          final count = lines.length + extras.length;
+          final checked = lines.where((item) => item.checked).length
+              + extras.where((item) => item.checked).length;
+          final visibleLines = lines.where((item) => !_hideChecked || !item.checked);
+          final visibleExtras = extras.where((item) => !_hideChecked || !item.checked);
+          final allHidden = _hideChecked && count > 0 && checked == count;
           return ListView(
             padding: const EdgeInsets.all(20),
             children: [
@@ -137,10 +145,30 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
                 const Text('Could not read planned ingredients.'),
                 TextButton(onPressed: _reload, child: const Text('Retry')),
               ] else if (result != null) ...[
-                if (result.extras.isNotEmpty) ...[
+                if (count > 0) ...[
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilterChip(
+                      label: const Text('Hide checked items'),
+                      selected: _hideChecked,
+                      onSelected: _busy ? null : (hide) => setState(() => _hideChecked = hide),
+                    ),
+                  ),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text('$checked of $count checked'),
+                  ),
+                  if (allHidden)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Text('All listed groceries are checked. Turn off the filter to see them.'),
+                    ),
+                ],
+                if (visibleExtras.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Text('Extra groceries', style: Theme.of(context).textTheme.titleMedium),
-                  for (final item in result.extras)
+                  for (final item in visibleExtras)
                     Row(
                       children: [
                         Expanded(
@@ -166,6 +194,8 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
                         ),
                       ],
                     ),
+                ],
+                if (visibleExtras.isNotEmpty && visibleLines.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Text('From planned meals', style: Theme.of(context).textTheme.titleMedium),
                 ],
@@ -173,11 +203,10 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
                   Text('${result.unavailableMeals} planned meals are missing a recipe.'),
                 if (result.mealsWithoutIngredients != 0)
                   Text('${result.mealsWithoutIngredients} planned meals list no ingredients.'),
-                if (result.lines.isEmpty)
-                  const Text('No ingredients yet. Schedule a recipe with ingredients in Planner.')
-                else ...[
-                  Text('${result.lines.where((item) => item.checked).length} of ${result.lines.length} checked'),
-                  for (final item in result.lines)
+                if (lines.isEmpty && !allHidden)
+                  const Text('No ingredients yet. Schedule a recipe with ingredients in Planner.'),
+                if (visibleLines.isNotEmpty) ...[
+                  for (final item in visibleLines)
                     CheckboxListTile(
                       key: ValueKey(item.key),
                       title: Text(item.text),
