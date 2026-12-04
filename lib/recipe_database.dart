@@ -44,6 +44,17 @@ class RecipeDatabase {
     }
   }
   List<Map<String,dynamic>> load({bool deleted = false}) => db.select('SELECT payload FROM recipes WHERE deleted_at IS ${deleted ? "NOT " : ""}NULL ORDER BY created_at, id').map((row) => Map<String,dynamic>.from(jsonDecode(row['payload'] as String) as Map)).toList();
+  // Read only what the local copy review displays, not attachments.
+  ResultSet textCopyFields() => db.select(r"""
+    SELECT id, json_extract(payload, '$.title') AS title,
+      json_extract(payload, '$.ingredients') AS ingredients,
+      json_extract(payload, '$.steps') AS steps
+    FROM recipes WHERE deleted_at IS NULL ORDER BY created_at, id
+  """);
+
+  bool hasRecipeId(String id) =>
+      db.select('SELECT 1 FROM recipes WHERE id = ?', [id]).isNotEmpty;
+
   void save(List<Map<String,dynamic>> recipes) {
     transaction(() {
       final ids = recipes.map((r) => r['id'] as String).toSet();

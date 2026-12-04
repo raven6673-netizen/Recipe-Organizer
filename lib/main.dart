@@ -5,6 +5,7 @@ import 'dietary_preferences.dart';
 import 'household_share_review.dart';
 import 'local_households.dart';
 import 'local_households_page.dart';
+import 'local_recipe_copy_page.dart';
 import 'pantry.dart';
 import 'offline_sync_demo_page.dart';
 
@@ -160,6 +161,19 @@ class _KitchenHomeState extends State<KitchenHome> {
               onTap: () => Navigator.of(context).push<void>(
                 MaterialPageRoute(
                   builder: (_) => const OfflineSyncDemoPage(),
+                ),
+              ),
+            ),
+          ),
+          if (households.ready && selected == 4) Card(
+            child: ListTile(
+              leading: const Icon(Icons.copy_outlined),
+              title: const Text('Copy recipes on this device'),
+              subtitle: const Text('Review and copy selected recipes between local households'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => LocalRecipeCopyPage(households: households),
                 ),
               ),
             ),
