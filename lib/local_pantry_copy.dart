@@ -14,6 +14,19 @@ typedef PantryCopyProduct = ({
 
 typedef PantryCopyResult = ({int copied, int skipped});
 
+String pantryProductCopyKey(PantryCopyProduct product) {
+  final barcode = pantryBarcodeKey(product.barcode ?? '');
+  if (barcode != null) return 'barcode:$barcode';
+  String normalized(String value) =>
+      value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  return 'text:${jsonEncode([
+    normalized(product.name),
+    normalized(product.brand),
+    normalized(product.packageSize),
+    normalized(product.unit),
+  ])}';
+}
+
 class LocalPantryCopyPlan {
   LocalPantryCopyPlan(this.source, this.destination, Iterable<PantryCopyProduct> products)
       : products = List.unmodifiable(products) {
@@ -54,7 +67,7 @@ class LocalPantryCopy {
     }
   }
 
-  static List<PantryCopyProduct> _products(PantryDatabase db) => [
+  static List<PantryCopyProduct> readIdentities(PantryDatabase db) => [
     for (final row in db.productCopyFields())
       (
         id: row['id'] as int,
@@ -70,20 +83,7 @@ class LocalPantryCopy {
     _checkSource(source);
     final db = await _db(source.id);
     _checkSource(source);
-    return _products(db);
-  }
-
-  static String _identity(PantryCopyProduct product) {
-    final barcode = pantryBarcodeKey(product.barcode ?? '');
-    if (barcode != null) return 'barcode:$barcode';
-    String normalized(String value) =>
-        value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-    return 'text:${jsonEncode([
-      normalized(product.name),
-      normalized(product.brand),
-      normalized(product.packageSize),
-      normalized(product.unit),
-    ])}';
+    return readIdentities(db);
   }
 
   Future<PantryCopyResult> copy(LocalPantryCopyPlan plan) async {
@@ -91,7 +91,7 @@ class LocalPantryCopy {
     final from = await _db(plan.source.id);
     final to = await _db(plan.destination.id);
     _checkPlan(plan);
-    final latest = {for (final product in _products(from)) product.id: product};
+    final latest = {for (final product in readIdentities(from)) product.id: product};
     if (plan.products.any((item) => latest[item.id] != item)) {
       throw StateError('A selected product changed after review.');
     }
@@ -106,13 +106,13 @@ class LocalPantryCopy {
           PRIMARY KEY(source_household,source_item)
         )
       ''');
-      final known = _products(to).map(_identity).toSet();
+      final known = readIdentities(to).map(pantryProductCopyKey).toSet();
       for (final item in plan.products) {
         final sourceKey = [plan.source.id, item.id];
         if (db.select('''
           SELECT 1 FROM local_pantry_copy_receipts
           WHERE source_household=? AND source_item=?
-        ''', sourceKey).isNotEmpty || !known.add(_identity(item))) {
+        ''', sourceKey).isNotEmpty || !known.add(pantryProductCopyKey(item))) {
           continue;
         }
         to.put(PantryItem(

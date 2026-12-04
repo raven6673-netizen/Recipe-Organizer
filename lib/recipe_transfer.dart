@@ -79,10 +79,10 @@ class RecipeTransferFile {
     }
   }
 
-  static Future<Uint8List> readBounded(Stream<List<int>> stream) async {
+  static Future<Uint8List> readBounded(Stream<List<int>> stream, {int limit = maxBytes}) async {
     final buffer = BytesBuilder(copy: false);
     await for (final chunk in stream) {
-      if (chunk.length > maxBytes - buffer.length) {
+      if (chunk.length > limit - buffer.length) {
         throw const FormatException('Recipe file is too large.');
       }
       buffer.add(chunk);

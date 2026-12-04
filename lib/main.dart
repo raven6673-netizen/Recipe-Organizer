@@ -8,6 +8,7 @@ import 'local_households_page.dart';
 import 'local_recipe_copy_page.dart';
 import 'local_pantry_copy_page.dart';
 import 'recipe_transfer_page.dart';
+import 'pantry_transfer_page.dart';
 import 'pantry.dart';
 import 'offline_sync_demo_page.dart';
 
@@ -202,6 +203,19 @@ class _KitchenHomeState extends State<KitchenHome> {
               onTap: () => Navigator.of(context).push<void>(
                 MaterialPageRoute(
                   builder: (_) => RecipeTransferPage(households: households),
+                ),
+              ),
+            ),
+          ),
+          if (households.ready && selected == 4) Card(
+            child: ListTile(
+              leading: const Icon(Icons.playlist_add_outlined),
+              title: const Text('Pantry restock files'),
+              subtitle: const Text('Export or import a list of products between devices'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => PantryTransferPage(households: households),
                 ),
               ),
             ),
