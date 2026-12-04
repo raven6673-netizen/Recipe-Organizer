@@ -7,9 +7,14 @@ import 'package:printing/printing.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:image_picker/image_picker.dart' as camera;
-import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
+import 'dietary_preferences.dart';
+import 'local_households.dart';
+import 'dietary_symbols.dart';
+import 'dietary_watch.dart';
 import 'recipe_database.dart';
+import 'recipe_cook_estimate.dart';
+import 'recipe_cook_page.dart';
 import 'ingredient.dart';
 import 'recipe_pdf.dart';
 import 'recipe_pdf_reading_order.dart';
@@ -47,8 +52,9 @@ class RecipePdfSource {
 }
 
 class RecipeTextDraft {
-  const RecipeTextDraft(this.ingredients, this.steps);
+  const RecipeTextDraft(this.ingredients, this.steps, {this.title});
   final List<String> ingredients, steps;
+  final String? title;
   static String decodeSource(List<int> bytes) {
     if (bytes.length > 400000) throw const FormatException('File too large');
     final original = utf8.decode(bytes);
@@ -58,41 +64,74 @@ class RecipeTextDraft {
   factory RecipeTextDraft.parse(String source) {
     final ingredients = <String>[], steps = <String>[];
     var section = 0;
+    var sawRecipeHeading = false;
+    String? firstLine, explicitTitle;
     for (final raw in source.split(RegExp(r'\r?\n'))) {
       final line = raw.trim();
       if (line.isEmpty) continue;
       final lower = line.replaceFirst(RegExp(r'^#{1,6}\s+'), '').trim().toLowerCase();
       final heading = lower.endsWith(':') ? lower.substring(0, lower.length - 1) : lower;
-      if (heading == 'ingredients') { section = 1; continue; }
-      if (['instructions','steps','directions','method','preparation'].contains(heading)) { section = 2; continue; }
+      if (heading == 'ingredients') { section = 1; sawRecipeHeading = true; continue; }
+      if (['instructions','steps','directions','method','preparation'].contains(heading)) { section = 2; sawRecipeHeading = true; continue; }
       if (['notes','tips','nutrition','servings','equipment'].contains(heading)) { section = 0; continue; }
+      if (!sawRecipeHeading) {
+        final labeled = RegExp(r'^(?:recipe name|title)\s*:\s*(.+)$', caseSensitive: false).firstMatch(line);
+        if (labeled != null) {
+          final candidate = labeled.group(1)!.trim();
+          if (_plausibleTitle(candidate)) explicitTitle ??= candidate;
+        } else if (firstLine == null && !['recipe', 'recipe card', 'recipes'].contains(heading)) {
+          firstLine = line.replaceFirst(RegExp(r'^#{1,6}\s+'), '').trim();
+        }
+      }
       if (section == 1) ingredients.add(line);
       if (section == 2) steps.add(line);
     }
-    return RecipeTextDraft(ingredients, steps);
+    final candidate = explicitTitle ?? firstLine;
+    final useTitle = (ingredients.isNotEmpty || steps.isNotEmpty) && candidate != null &&
+        _plausibleTitle(candidate);
+    return RecipeTextDraft(ingredients, steps, title: useTitle ? candidate : null);
+  }
+
+  static bool _plausibleTitle(String line) {
+    if (line.length < 2 || line.length > 120 || line.split(RegExp(r'\s+')).length > 16) return false;
+    return !RegExp(
+      r'^(?:[-*•]|\d|page\b|https?://|www\.|about\s+\d|(?:serves|servings|yield|prep(?:aration)?(?: time)?|cook(?:ing)?(?: time)?|total(?: time)?|by)\s*[:\d])|[.!?;:]$',
+      caseSensitive: false,
+    ).hasMatch(line);
   }
 }
 
 class RecipeStore {
+  const RecipeStore({this.householdId = 0});
+
   static const key = 'cookbook_v1';
   static RecipeDatabase? testDatabase;
-  static Future<RecipeDatabase>? _opening;
+  static final _opening = <int, Future<RecipeDatabase>>{};
+  final int householdId;
+
   Future<RecipeDatabase> database() async {
-    if (testDatabase != null) return testDatabase!;
+    final override = testDatabase;
+    if (householdId == 0 && override != null) return override;
+    if (HouseholdStorage.usingTestDirectory) return _open();
+    final pending = _opening.putIfAbsent(householdId, _open);
     try {
-      return await (_opening ??= _open());
+      return await pending;
     } catch (_) {
-      _opening = null;
+      if (identical(_opening[householdId], pending)) {
+        _opening.remove(householdId);
+      }
       rethrow;
     }
   }
+
   Future<RecipeDatabase> _open() async {
-    final dir = await getApplicationSupportDirectory();
-    await dir.create(recursive: true);
+    final dir = await HouseholdStorage.directory(householdId);
     final db = RecipeDatabase(sqlite3.open('${dir.path}${Platform.pathSeparator}cookbook.sqlite'));
     try {
-      final prefs = await SharedPreferences.getInstance();
-      db.migrate(prefs.getString(key));
+      if (householdId == 0) {
+        final prefs = await SharedPreferences.getInstance();
+        db.migrate(prefs.getString(key));
+      }
       return db;
     } catch (_) {
       db.close();
@@ -105,13 +144,14 @@ class RecipeStore {
 }
 
 class Cookbook extends StatefulWidget {
-  const Cookbook({super.key});
+  const Cookbook({super.key, this.householdId = 0});
+  final int householdId;
   @override
   State<Cookbook> createState() => _CookbookState();
 }
 
 class _CookbookState extends State<Cookbook> {
-  final store = RecipeStore();
+  late final store = RecipeStore(householdId: widget.householdId);
   List<Recipe> recipes = [];
   String query = '';
   bool loading = true, busy = false, failed = false, favoritesOnly = false;
@@ -128,14 +168,16 @@ class _CookbookState extends State<Cookbook> {
       if (mounted) setState(() { loading = false; failed = true; });
     }
   }
-  Future<void> persist(List<Recipe> next) async {
-    if (busy || failed) return;
+  Future<bool> persist(List<Recipe> next) async {
+    if (busy || failed) return false;
     setState(() => busy = true);
     try {
       await store.save(next);
       if (mounted) setState(() => recipes = next);
+      return true;
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to save recipes. Please retry.')));
+      return false;
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -143,7 +185,20 @@ class _CookbookState extends State<Cookbook> {
   Future<void> edit([Recipe? old]) async {
     final result = await Navigator.of(context).push<Recipe>(MaterialPageRoute(builder: (_) => RecipeEditor(recipe: old)));
     if (!mounted || result == null) return;
-    await persist([for (final r in recipes) if (r.id != result.id) r, result]);
+    await _saveRecipe(result);
+  }
+  Future<bool> _saveRecipe(Recipe updated) {
+    final exists = recipes.any((recipe) => recipe.id == updated.id);
+    return persist([
+      for (final recipe in recipes) recipe.id == updated.id ? updated : recipe,
+      if (!exists) updated,
+    ]);
+  }
+  void _openCard(Recipe recipe) {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => RecipeCardPage(recipe: recipe, save: _saveRecipe,
+          cookingDatabase: store.database),
+    ));
   }
   Future<void> recover() async {
     setState(() => busy = true);
@@ -170,6 +225,7 @@ class _CookbookState extends State<Cookbook> {
   Widget build(BuildContext context) {
     if (loading) return const Center(child: CircularProgressIndicator());
     if (failed) return Column(children: [const Text('Unable to read your cookbook. Existing data has not been replaced.'), TextButton(onPressed: load, child: const Text('Retry'))]);
+    final watches = DietaryScope.selection(context);
     final visible = recipes.where((r) => (!favoritesOnly || r.favorite) && (r.title.toLowerCase().contains(query.toLowerCase()) || r.ingredients.any((i) => i.toLowerCase().contains(query.toLowerCase()))));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       FilledButton.icon(onPressed: busy ? null : () => edit(), icon: const Icon(Icons.add), label: const Text('New recipe')),
@@ -178,12 +234,232 @@ class _CookbookState extends State<Cookbook> {
       TextField(decoration: const InputDecoration(labelText: 'Search recipes', prefixIcon: Icon(Icons.search)), onChanged: (v) => setState(() => query = v)),
       FilterChip(label: const Text('Favorites'), selected: favoritesOnly, onSelected: (v) => setState(() => favoritesOnly = v)),
       if (visible.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('No recipes found. Add a family favorite to get started.')),
-      for (final r in visible) Card(child: ListTile(
+      for (final r in visible) Card(child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ListTile(
         title: Text(r.title), subtitle: Text('${r.ingredients.length} ingredients · ${r.steps.length} steps'),
-        onTap: busy ? null : () => edit(r),
+        onTap: busy ? null : () => _openCard(r),
         trailing: Row(mainAxisSize: MainAxisSize.min, children: [IconButton(tooltip: 'Scale recipe', onPressed: busy ? null : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecipeScale(recipe: r))), icon: const Icon(Icons.calculate_outlined)), IconButton(tooltip: 'Delete recipe', onPressed: busy ? null : () => remove(r), icon: const Icon(Icons.delete_outline)), IconButton(tooltip: 'Toggle favorite', onPressed: busy ? null : () => persist([for (final item in recipes) item.id == r.id ? item.toggleFavorite() : item]), icon: Icon(r.favorite ? Icons.favorite : Icons.favorite_border))]),
+          ),
+          if (watches.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: DietaryBadges(checks: _recipeChecks(watches, r)
+                  .where((check) => check.status != DietaryStatus.unknown)),
+            ),
+        ],
       )),
     ]);
+  }
+}
+
+Iterable<DietaryCheck> _recipeChecks(Set<DietaryWatch> watches, Recipe recipe) =>
+    watches.map((watch) => DietaryCheck.fromRecipe(watch, recipe.ingredients));
+
+/// A read-only card for cooking. Editing is a separate, explicit action.
+class RecipeCardPage extends StatefulWidget {
+  const RecipeCardPage({super.key, required this.recipe, this.save, this.cookingDatabase});
+  final Recipe recipe;
+  final Future<bool> Function(Recipe)? save;
+  final Future<RecipeDatabase> Function()? cookingDatabase;
+
+  @override
+  State<RecipeCardPage> createState() => _RecipeCardPageState();
+}
+
+class _RecipeCardPageState extends State<RecipeCardPage> {
+  late Recipe _recipe = widget.recipe;
+  bool _saving = false, _cookingOpen = false;
+  late Future<({RecipeDatabase? db, int? step})> _progress = _loadProgress(_recipe);
+
+  Future<({RecipeDatabase? db, int? step})> _loadProgress(Recipe recipe) async {
+    final open = widget.cookingDatabase;
+    if (open == null || !recipe.steps.any((s) => s.trim().isNotEmpty)) {
+      return (db: null, step: null);
+    }
+    try {
+      final db = await open();
+      final revision = RecipeDatabase.cookingRevision(recipe.ingredients, recipe.steps);
+      final count = recipe.steps.where((s) => s.trim().isNotEmpty).length;
+      return (db: db, step: db.cookingStep(recipe.id, revision, count));
+    } catch (_) {
+      return (db: null, step: null);
+    }
+  }
+
+  Future<void> _cook(Recipe recipe, RecipeDatabase? db, int? step, {bool restart = false}) async {
+    if (_cookingOpen || _saving) return;
+    final revision = RecipeDatabase.cookingRevision(recipe.ingredients, recipe.steps);
+    bool saveStep(int? next) => db?.setCookingStep(recipe.id, revision, next) ?? false;
+    if (restart) {
+      var cleared = false;
+      try {
+        cleared = saveStep(null);
+      } catch (_) {
+        // A temporary storage failure must not discard the original bookmark.
+      }
+      if (!cleared) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Couldn’t clear saved progress. Try again.'),
+        ));
+        return;
+      }
+    }
+    setState(() => _cookingOpen = true);
+    try {
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => RecipeCookPage(
+          title: recipe.title, steps: recipe.steps, ingredients: recipe.ingredients,
+          initialStep: step ?? 0,
+          saveStep: widget.cookingDatabase == null ? null : saveStep,
+        ),
+      ));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _cookingOpen = false;
+          _progress = _loadProgress(_recipe);
+        });
+      }
+    }
+  }
+
+  Future<void> _edit() async {
+    final save = widget.save;
+    if (save == null) return;
+    final updated = await Navigator.of(context).push<Recipe>(
+      MaterialPageRoute(builder: (_) => RecipeEditor(recipe: _recipe)),
+    );
+    if (!mounted || updated == null) return;
+    setState(() => _saving = true);
+    try {
+      if (await save(updated) && mounted) {
+        setState(() {
+          _recipe = updated;
+          _progress = _loadProgress(updated);
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Widget? _cover() {
+    if (_recipe.photoBase64.isEmpty) return null;
+    try {
+      return Image.memory(base64Decode(_recipe.photoBase64), height: 220,
+          width: double.infinity, fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const Text('Cover photo unavailable'));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Widget _section(BuildContext context, String title, List<Widget> children) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(18),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Semantics(header: true, child: Text(title, style: Theme.of(context).textTheme.titleLarge)),
+        const SizedBox(height: 8),
+        ...children,
+      ]),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final cover = _cover();
+    final recipe = _recipe;
+    final watches = DietaryScope.selection(context);
+    final cookEstimate = RecipeCookEstimate.fromSteps(recipe.steps);
+    final details = [
+      if (recipe.servings > 0) '${recipe.servings} servings',
+      if (recipe.prepMinutes > 0) 'Prep: ${recipe.prepMinutes} min',
+      if (recipe.cookMinutes > 0) 'Cook: ${recipe.cookMinutes} min',
+      if (recipe.category.isNotEmpty) recipe.category,
+    ];
+    return Scaffold(
+      appBar: AppBar(title: const Text('Recipe card'), actions: [
+        if (DietaryScope.watch(context) != null)
+          IconButton(
+            tooltip: 'Allergen preferences',
+            icon: const Icon(Icons.tune),
+            onPressed: () => DietaryScope.open(context),
+          ),
+        if (widget.save != null)
+          TextButton.icon(onPressed: _saving ? null : _edit,
+              icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
+      ]),
+      body: SafeArea(child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Center(child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (cover != null) ClipRRect(borderRadius: BorderRadius.circular(12), child: cover),
+            const SizedBox(height: 8),
+            Semantics(header: true, child: SelectableText(recipe.title,
+                style: Theme.of(context).textTheme.headlineMedium)),
+            if (details.isNotEmpty)
+              Padding(padding: const EdgeInsets.only(top: 8), child: Text(details.join(' · '))),
+            if (cookEstimate != null)
+              Padding(padding: const EdgeInsets.only(top: 8), child: Text(cookEstimate.summary)),
+            Wrap(spacing: 8, children: [
+              if (recipe.steps.any((line) => line.trim().isNotEmpty))
+                FutureBuilder<({RecipeDatabase? db, int? step})>(
+                  future: _progress,
+                  builder: (context, snapshot) {
+                    final ready = snapshot.connectionState == ConnectionState.done;
+                    final progress = ready ? snapshot.data : null;
+                    final step = progress?.step;
+                    return Wrap(spacing: 8, children: [
+                      FilledButton.icon(
+                        onPressed: ready && !_cookingOpen && !_saving
+                            ? () => _cook(recipe, progress?.db, step) : null,
+                        icon: const Icon(Icons.restaurant_outlined),
+                        label: Text(step == null ? 'Start cooking' : 'Resume cooking: step ${step + 1}'),
+                      ),
+                      if (step != null)
+                        TextButton(
+                          onPressed: _cookingOpen || _saving ? null
+                              : () => _cook(recipe, progress?.db, null, restart: true),
+                          child: const Text('Start over'),
+                        ),
+                    ]);
+                  },
+                ),
+              TextButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => RecipeScale(recipe: recipe))),
+                  icon: const Icon(Icons.calculate_outlined), label: const Text('Scale recipe')),
+              TextButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => RecipePdfScreen(recipe: recipe))),
+                  icon: const Icon(Icons.picture_as_pdf_outlined), label: const Text('Printable card')),
+            ]),
+            _section(context, 'Ingredients', [
+              if (recipe.ingredients.isEmpty) const Text('No ingredients added.'),
+              for (final line in recipe.ingredients)
+                Padding(padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: SelectableText('• $line')),
+            ]),
+            if (watches.isNotEmpty)
+              _section(context, 'Allergens & sensitivities', [
+                DietaryBadges(checks: _recipeChecks(watches, recipe)),
+                const SizedBox(height: 8),
+                const Text('Checks the recipe ingredient text only. Review every package and shared equipment.'),
+              ]),
+            _section(context, 'Instructions', [
+              if (recipe.steps.isEmpty) const Text('No instructions added.'),
+              for (final (index, line) in recipe.steps.indexed)
+                Padding(padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: SelectableText(RegExp(r'^\d+(?:[.)]\s*|\s+)').hasMatch(line)
+                        ? line : '${index + 1}. $line')),
+            ]),
+            if (recipe.notes.isNotEmpty)
+              _section(context, 'Notes', [SelectableText(recipe.notes)]),
+          ]),
+        )),
+      )),
+    );
   }
 }
 
@@ -405,6 +681,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
       ));
       if (!mounted || accepted != true) return;
       source.text = recognized;
+      await extractSource();
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to import PDF text. Use a readable PDF of up to 20 pages, or transcribe manually.')));
     } finally {
@@ -690,12 +967,37 @@ class _RecipeEditorState extends State<RecipeEditor> {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No recognized sections. Use Ingredients and Instructions headings, or transcribe manually.')));
       return;
     }
-    final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-      title: const Text('Review extracted recipe'),
-      content: SingleChildScrollView(child: Text('Ingredients:\n${draft.ingredients.join('\n')}\n\nInstructions:\n${draft.steps.join('\n')}\n\nApply nonempty sections, replacing their current editable text? Review all quantities and cooking instructions before saving.')),
-      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Apply draft'))],
-    ));
+    final suggestedTitle = draft.title;
+    final currentTitle = title.text.trim();
+    final canApplyTitle = suggestedTitle != null && suggestedTitle != currentTitle;
+    var useTitle = canApplyTitle && currentTitle.isEmpty;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(builder: (context, updateChoice) => AlertDialog(
+        title: const Text('Review extracted recipe'),
+        content: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (canApplyTitle)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('Use recipe name: $suggestedTitle'),
+                subtitle: currentTitle.isEmpty ? null : Text('Current name: $currentTitle'),
+                value: useTitle,
+                onChanged: (value) => updateChoice(() => useTitle = value ?? false),
+              ),
+            Text('Ingredients:\n${draft.ingredients.join('\n')}\n\nInstructions:\n${draft.steps.join('\n')}\n\nApply nonempty sections, replacing their current editable text? Review all quantities and cooking instructions before saving.'),
+          ],
+        )),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Apply draft')),
+        ],
+      )),
+    );
     if (!mounted || confirmed != true) return;
+    if (useTitle && suggestedTitle != null) title.text = suggestedTitle;
     if (draft.ingredients.isNotEmpty) ingredients.text = draft.ingredients.join('\n');
     if (draft.steps.isNotEmpty) steps.text = draft.steps.join('\n');
   }
@@ -788,10 +1090,20 @@ class _RecipeEditorState extends State<RecipeEditor> {
         TextButton(onPressed: viewOriginalPdf, child: const Text('View original PDF')),
         TextButton(onPressed: shareOriginalPdf, child: const Text('Export original PDF')),
       ],
-      TextButton(onPressed: extractSource, child: const Text('Extract ingredients and instructions')),
+      TextButton(onPressed: extractSource, child: const Text('Extract recipe details')),
       numberField(servings, 'Servings (0 if unknown)'),
       numberField(prep, 'Preparation minutes'),
       numberField(cook, 'Cooking minutes'),
+      ListenableBuilder(
+        listenable: steps,
+        builder: (context, _) {
+          final estimate = RecipeCookEstimate.fromSteps(lines(steps.text));
+          if (estimate == null) return const SizedBox.shrink();
+          return Padding(padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text('${estimate.summary}. Untimed steps are not included.'),
+          );
+        },
+      ),
       TextFormField(controller: category, decoration: const InputDecoration(labelText: 'Category')),
       TextFormField(controller: notes, decoration: const InputDecoration(labelText: 'Personal notes'), maxLines: 4),
       TextFormField(controller: ingredients, decoration: const InputDecoration(labelText: 'Ingredients (one per line)'), minLines: 4, maxLines: 12),

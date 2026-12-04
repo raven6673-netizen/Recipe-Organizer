@@ -1,0 +1,58 @@
+name: Local Supabase household integration
+on:
+  push:
+    paths:
+      - '.github/workflows/household-staging.yml'
+      - 'supabase/migrations/**'
+      - 'lib/cloud_households_api.dart'
+      - 'lib/household_sync_client.dart'
+      - 'tool/check_household_staging.dart'
+  pull_request:
+    paths:
+      - '.github/workflows/household-staging.yml'
+      - 'supabase/migrations/**'
+      - 'lib/cloud_households_api.dart'
+      - 'lib/household_sync_client.dart'
+      - 'tool/check_household_staging.dart'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-household-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  two-account-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.5.0
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.5'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Start disposable Auth and PostgREST stack
+        run: |
+          set -euo pipefail
+          umask 077
+          supabase init >"$RUNNER_TEMP/supabase-init.log" 2>&1
+          if ! supabase start -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor >"$RUNNER_TEMP/supabase-start.log" 2>&1; then
+            echo "::error::Disposable Supabase stack did not start."
+            docker ps -a --format '{{.Names}} {{.Status}}'
+            exit 1
+          fi
+          supabase status -o env >"$RUNNER_TEMP/supabase-local.env" 2>"$RUNNER_TEMP/supabase-status.log"
+      - name: Verify two-account household sync with synthetic records
+        run: dart run tool/check_household_staging.dart "$RUNNER_TEMP/supabase-local.env"
+      - name: Stop disposable services
+        if: always()
+        run: |
+          supabase stop --no-backup >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP"/supabase-{init.log,start.log,status.log,local.env}

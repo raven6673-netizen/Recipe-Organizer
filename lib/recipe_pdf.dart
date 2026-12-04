@@ -1,3 +1,4 @@
+import 'recipe_cook_estimate.dart';
 import 'dart:typed_data';
 import 'dart:convert';
 import 'dart:io' show File, Platform;
@@ -13,6 +14,7 @@ import 'ingredient.dart';
 class RecipePdf {
   static Future<Uint8List> generate(Recipe recipe, PdfPageFormat format, {int? servings, String units = 'Original', bool notes = true, bool classic = false, int accentColor = 0xff42654b, double fontSize = 11, bool details = true, Uint8List? photo}) async {
     final target = servings ?? recipe.servings;
+    final cookEstimate = RecipeCookEstimate.fromSteps(recipe.steps);
     final accent = classic ? PdfColors.black : PdfColor.fromInt(accentColor);
     final doc = pw.Document(theme: pw.ThemeData(defaultTextStyle: pw.TextStyle(fontSize: fontSize)));
     pw.Widget heading(String text) => pw.Padding(padding: const pw.EdgeInsets.only(top: 10, bottom: 5), child: pw.Text(text, style: pw.TextStyle(color: accent, fontSize: 13, fontWeight: pw.FontWeight.bold)));
@@ -33,6 +35,7 @@ class RecipePdf {
         pw.SizedBox(height: 6),
         if (photo != null) pw.Container(height: 90, child: pw.Image(pw.MemoryImage(photo), fit: pw.BoxFit.contain)),
         if (details) pw.Text(safe([if (recipe.category.isNotEmpty) recipe.category, if (target > 0) '$target servings', if (recipe.prepMinutes > 0) 'Prep: ${recipe.prepMinutes} min', if (recipe.cookMinutes > 0) 'Cook: ${recipe.cookMinutes} min'].join(' | '))),
+        if (details && cookEstimate != null) pw.Text(safe(cookEstimate.summary)),
         if (target != recipe.servings || units != 'Original') pw.Text('Adjusted ingredients; review instructions and unrecognized amounts before cooking.', style: const pw.TextStyle(fontSize: 9)),
         heading('Ingredients'),
         for (final line in recipe.ingredients) pw.Padding(padding: const pw.EdgeInsets.only(bottom: 3), child: pw.Text('- ${safe(Ingredient.parse(line).display(recipe.servings, target, metric: units == 'Metric', us: units == 'US'))}')),

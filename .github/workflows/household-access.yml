@@ -1,0 +1,48 @@
+name: Cloud household access checks
+on:
+  push:
+    paths:
+      - 'supabase/**'
+      - '.github/workflows/household-access.yml'
+  pull_request:
+    paths:
+      - 'supabase/**'
+      - '.github/workflows/household-access.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  household-access:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify household access on disposable PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          files=(
+            supabase/test_support/auth_shim.sql
+            supabase/migrations/*.sql
+            supabase/tests/household_access.sql
+            supabase/tests/household_sync.sql
+          )
+          for file in "${files[@]}"; do
+            echo "Checking $file"
+            docker exec -i "$POSTGRES_CONTAINER" \
+              psql -U postgres -d postgres -X -v ON_ERROR_STOP=1 < "$file"
+          done
+          bash supabase/test_support/concurrent_invite.sh
+          bash supabase/test_support/concurrent_sync.sh

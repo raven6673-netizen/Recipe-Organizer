@@ -6,6 +6,7 @@ on:
       - 'lib/**'
       - 'packages/recipe_handwriting/**'
       - 'test/**'
+      - 'tool/**'
       - 'pubspec.yaml'
       - '.github/workflows/virtual-builds.yml'
 concurrency:

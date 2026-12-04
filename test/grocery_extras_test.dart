@@ -1,0 +1,111 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:recipe_organizer/grocery_checklist.dart';
+import 'package:recipe_organizer/grocery_checklist_page.dart';
+import 'package:recipe_organizer/meal_plan.dart';
+import 'package:recipe_organizer/pantry_database.dart';
+import 'package:recipe_organizer/pantry_printed_label.dart';
+import 'package:recipe_organizer/recipe_database.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+const out = PantryItem(
+  name: 'Example oats', quantity: 0, brand: 'Sample brand', packageSize: '18 oz',
+  printedLabel: {PantryLabelField.claims: 'Gluten-Free'},
+);
+const inStock = PantryItem(name: 'Example rice', quantity: 3);
+
+RecipeDatabase cookbook() {
+  final result = RecipeDatabase(sqlite3.openInMemory());
+  addTearDown(result.close);
+  return result;
+}
+
+PantryDatabase pantry() {
+  final result = PantryDatabase(sqlite3.openInMemory())..put(out)..put(inStock);
+  addTearDown(result.close);
+  return result;
+}
+
+void main() {
+  final monday = DateTime.utc(2027, 1, 4);
+
+  test('manual groceries are deduplicated and stay scoped to week and household', () async {
+    final meals = MealPlanStore(database: cookbook());
+    final store = GroceryChecklistStore(meals);
+    expect(await store.addManual(monday, '  2   lemons  '), isTrue);
+    final entry = (await store.load(monday)).extras.single;
+    expect(entry.text, '2 lemons');
+    await store.checkExtra(monday, entry.id, true);
+    expect(await store.addManual(monday, '2 LEMONS'), isFalse);
+    expect((await GroceryChecklistStore(meals).load(monday)).extras.single.checked, isTrue);
+    final nextWeek = monday.add(const Duration(days: 7));
+    expect((await store.load(nextWeek)).extras, isEmpty);
+    await store.removeExtra(nextWeek, entry.id);
+    expect((await store.load(monday)).extras, hasLength(1));
+    final other = GroceryChecklistStore(MealPlanStore(householdId: 2, database: cookbook()));
+    expect((await other.load(monday)).extras, isEmpty);
+    await expectLater(store.addManual(monday, 'item\nanother item'), throwsFormatException);
+    await store.removeExtra(monday, entry.id);
+    expect((await store.load(monday)).extras, isEmpty);
+  });
+
+  test('adds only selected zero-stock identities and leaves pantry records alone', () async {
+    final p = pantry();
+    final store = GroceryChecklistStore(
+      MealPlanStore(householdId: 2, database: cookbook()),
+      openPantry: (id) async {
+        expect(id, 2);
+        return p;
+      },
+    );
+    final choices = await store.restockChoices();
+    expect(choices.single.name, out.name);
+    expect(await store.addRestock(monday, choices), 1);
+    expect(await store.addRestock(monday, choices), 0);
+    final extras = (await store.load(monday)).extras;
+    expect(extras.single.text, 'Example oats · Sample brand · 18 oz');
+    expect(extras.single.fromPantry, isTrue);
+    final unchanged = p.load().singleWhere((row) => row.name == out.name);
+    expect(unchanged.quantity, 0);
+    expect(unchanged.printedLabel[PantryLabelField.claims], 'Gluten-Free');
+    p.put(PantryItem(id: unchanged.id, name: out.name, quantity: 1));
+    await expectLater(store.addRestock(monday, choices), throwsStateError);
+    expect((await store.load(monday)).extras, hasLength(1));
+  });
+
+  testWidgets('adds, checks, and removes extras without a scheduled recipe', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(560, 1050);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final p = pantry();
+    final store = GroceryChecklistStore(MealPlanStore(database: cookbook()),
+        openPantry: (_) async => p);
+    await tester.pumpWidget(MaterialApp(home: GroceryChecklistPage(monday: monday, store: store)));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder control) async {
+      await tester.ensureVisible(control);
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+    }
+    await tap(find.text('Add grocery'));
+    await tester.enterText(find.byType(TextField), 'Bag of apples');
+    await tester.pumpAndSettle();
+    await tap(find.text('Add to checklist'));
+    await tap(find.text('Bag of apples'));
+    final apple = find.widgetWithText(CheckboxListTile, 'Bag of apples');
+    expect(tester.widget<CheckboxListTile>(apple).value, isTrue);
+
+    await tap(find.text('Pick from pantry'));
+    expect(find.text(inStock.name), findsNothing);
+    expect(find.text('Gluten-Free'), findsNothing);
+    const label = 'Example oats · Sample brand · 18 oz';
+    await tap(find.text(label));
+    await tap(find.text('Add selected to checklist'));
+    expect(find.text(label), findsOneWidget);
+    await tap(find.byTooltip('Remove Bag of apples from checklist'));
+    expect(find.text('Bag of apples'), findsNothing);
+    expect((await store.load(monday)).extras.single.text, label);
+    expect(p.load().singleWhere((item) => item.name == out.name).quantity, 0);
+  });
+}
