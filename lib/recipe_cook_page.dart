@@ -1,14 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'cooking_timer.dart';
+import 'recipe_cook_estimate.dart';
 
 /// A read-only cooking session. The recipe is never rewritten, and step
 /// changes apply only to this open session.
 class RecipeCookPage extends StatefulWidget {
   const RecipeCookPage({
     super.key, required this.title, required this.steps, required this.ingredients,
+    this.elapsedMicros,
   });
 
   final String title;
   final List<String> steps, ingredients;
+  final int Function()? elapsedMicros;
 
   @override
   State<RecipeCookPage> createState() => _RecipeCookPageState();
@@ -18,6 +26,136 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
   late final _steps = widget.steps.where((step) => step.trim().isNotEmpty).toList(growable: false);
   late final _ingredients = widget.ingredients.where((line) => line.trim().isNotEmpty).toList(growable: false);
   int _step = 0;
+  bool _confirmingExit = false;
+  final _stopwatch = Stopwatch()..start();
+  late final _timer = CookingCountdown(
+    widget.elapsedMicros ?? () => _stopwatch.elapsedMicroseconds,
+  );
+  late final _reading = ValueNotifier<CookingTimerReading>(_timer.reading);
+  Timer? _ticker;
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    _reading.dispose();
+    _stopwatch.stop();
+    super.dispose();
+  }
+
+  static bool _inProgress(CookingTimerReading reading) =>
+      reading.phase == CookingTimerPhase.running ||
+      reading.phase == CookingTimerPhase.paused;
+
+  void _publishTimer() {
+    final reading = _timer.reading;
+    _reading.value = reading;
+    if (reading.phase == CookingTimerPhase.running) {
+      _ticker ??= Timer.periodic(const Duration(milliseconds: 200), (_) => _publishTimer());
+    } else {
+      _ticker?.cancel();
+      _ticker = null;
+    }
+  }
+
+  Future<void> _setTimer() async {
+    final suggestion = _steps.isEmpty ? null : RecipeCookEstimate.singleTimerFor(_steps[_step]);
+    final time = await showDialog<Duration>(
+      context: context,
+      builder: (_) => _TimerDialog(suggestion: suggestion),
+    );
+    if (!mounted || time == null) return;
+    _timer.start(time);
+    _publishTimer();
+  }
+
+  Future<void> _leaveCooking() async {
+    if (_confirmingExit) return;
+    if (!_inProgress(_timer.reading)) {
+      Navigator.pop(context);
+      return;
+    }
+    _confirmingExit = true;
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Leave cooking mode?'),
+        content: const Text('Leaving this session will stop the timer.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep cooking'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Leave and stop timer'),
+          ),
+        ],
+      ),
+    );
+    _confirmingExit = false;
+    if (!mounted || leave != true) return;
+    _timer.clear();
+    _publishTimer();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).maybePop();
+    });
+  }
+
+  Widget _timerStrip() => ValueListenableBuilder<CookingTimerReading>(
+    valueListenable: _reading,
+    builder: (context, reading, _) {
+      final phase = reading.phase;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (phase == CookingTimerPhase.idle)
+                OutlinedButton.icon(
+                  onPressed: _setTimer,
+                  icon: const Icon(Icons.timer_outlined),
+                  label: const Text('Set timer'),
+                )
+              else ...[
+                Semantics(
+                  liveRegion: phase == CookingTimerPhase.finished,
+                  child: Text(
+                    phase == CookingTimerPhase.finished
+                        ? 'Time’s up'
+                        : 'Timer ${CookingCountdown.display(reading.seconds)}'
+                            '${phase == CookingTimerPhase.paused ? ' (paused)' : ''}',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                if (_inProgress(reading))
+                  TextButton(
+                    onPressed: () {
+                      if (phase == CookingTimerPhase.paused) {
+                        _timer.resume();
+                      } else {
+                        _timer.pause();
+                      }
+                      _publishTimer();
+                    },
+                    child: Text(phase == CookingTimerPhase.paused ? 'Resume timer' : 'Pause timer'),
+                  ),
+                TextButton(
+                  onPressed: () {
+                    _timer.clear();
+                    _publishTimer();
+                  },
+                  child: Text(phase == CookingTimerPhase.finished ? 'Clear timer' : 'Cancel timer'),
+                ),
+              ],
+            ],
+          ),
+          const Text('On-screen timer only. No background alarm.'),
+        ],
+      );
+    },
+  );
 
   Future<void> _showIngredients() async {
     await showModalBottomSheet<void>(
@@ -43,6 +181,21 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
               ],
             ),
           ),
+          ValueListenableBuilder<CookingTimerReading>(
+            valueListenable: _reading,
+            builder: (context, reading, _) {
+              if (reading.phase == CookingTimerPhase.idle) {
+                return const SizedBox.shrink();
+              }
+              return Semantics(
+                liveRegion: reading.phase == CookingTimerPhase.finished,
+                child: Text(reading.phase == CookingTimerPhase.finished
+                    ? 'Time’s up'
+                    : 'Timer ${CookingCountdown.display(reading.seconds)}'
+                        '${reading.phase == CookingTimerPhase.paused ? ' (paused)' : ''}'),
+              );
+            },
+          ),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
@@ -67,7 +220,16 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
     final theme = Theme.of(context);
     final hasSteps = _steps.isNotEmpty;
     final last = _step + 1 == _steps.length;
-    return Scaffold(
+    return ValueListenableBuilder<CookingTimerReading>(
+      valueListenable: _reading,
+      builder: (context, reading, child) => PopScope<void>(
+        canPop: !_inProgress(reading),
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped && _inProgress(reading)) _leaveCooking();
+        },
+        child: child!,
+      ),
+      child: Scaffold(
       appBar: AppBar(title: const Text('Cooking mode')),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -102,7 +264,12 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
       ),
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: Wrap(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _timerStrip(),
+            Wrap(
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           runSpacing: 8,
@@ -119,14 +286,94 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
                 child: const Text('Previous step'),
               ),
               FilledButton(
-                onPressed: last ? () => Navigator.pop(context)
+                onPressed: last ? _leaveCooking
                     : () => setState(() => _step++),
                 child: Text(last ? 'Finish cooking' : 'Next step'),
               ),
             ],
           ],
+            ),
+          ],
         ),
       ),
+      ),
+    );
+  }
+}
+
+class _TimerDialog extends StatefulWidget {
+  const _TimerDialog({required this.suggestion});
+  final Duration? suggestion;
+
+  @override
+  State<_TimerDialog> createState() => _TimerDialogState();
+}
+
+class _TimerDialogState extends State<_TimerDialog> {
+  late final _minutes = TextEditingController(
+    text: widget.suggestion?.inMinutes.toString() ?? '',
+  );
+  late final _seconds = TextEditingController(
+    text: widget.suggestion == null ? '' : (widget.suggestion!.inSeconds % 60).toString(),
+  );
+
+  @override
+  void dispose() {
+    _minutes.dispose();
+    _seconds.dispose();
+    super.dispose();
+  }
+
+  Duration? get _time {
+    final minutes = int.tryParse(_minutes.text.isEmpty ? '0' : _minutes.text);
+    final seconds = int.tryParse(_seconds.text.isEmpty ? '0' : _seconds.text);
+    if (minutes == null || seconds == null || minutes < 0 || seconds < 0 ||
+        minutes > 1440 || seconds > 59) {
+      return null;
+    }
+    final time = Duration(minutes: minutes, seconds: seconds);
+    return time <= Duration.zero || time > CookingCountdown.limit ? null : time;
+  }
+
+  Widget _input(String label, TextEditingController controller, int characters) => TextField(
+    controller: controller,
+    decoration: InputDecoration(labelText: label),
+    keyboardType: TextInputType.number,
+    inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(characters)],
+    onChanged: (_) => setState(() {}),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = _time;
+    return AlertDialog(
+      title: const Text('Set cooking timer'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.suggestion != null)
+              const Text('Suggested from this step. Adjust it before starting if needed.')
+            else
+              const Text('Enter the time you want.'),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(child: _input('Minutes', _minutes, 4)),
+                const SizedBox(width: 12),
+                Expanded(child: _input('Seconds (0–59)', _seconds, 2)),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: duration == null ? null : () => Navigator.pop(context, duration),
+          child: const Text('Start timer'),
+        ),
+      ],
     );
   }
 }

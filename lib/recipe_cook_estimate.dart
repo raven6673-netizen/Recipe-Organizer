@@ -23,6 +23,44 @@ class RecipeCookEstimate {
   static final _sequence = RegExp(r'\b(?:then|followed by)\b', caseSensitive: false);
   static final _alternatives = RegExp(r'\b(?:or|while|simultaneously)\b', caseSensitive: false);
 
+  /// Suggest just one explicitly written countdown, not a range, sequence,
+  /// alternative, contextual timing, or recipe-wide estimate.
+  static Duration? singleTimerFor(String step) {
+    final matches = _duration.allMatches(step).toList();
+    if (matches.isEmpty || matches.length > 3 || _alternatives.hasMatch(step)) {
+      return null;
+    }
+    int scale(RegExpMatch match) {
+      final unit = match.group(3)!.toLowerCase();
+      return unit.startsWith('h') ? 3600 : unit.startsWith('m') ? 60 : 1;
+    }
+    final fragment = RegExp(r'[/\-–—]\s*$');
+    final imprecise = RegExp(
+      r'\b(?:about|around|approximately|roughly|under|over|between)\s*$',
+      caseSensitive: false,
+    );
+    for (var i = 0; i < matches.length; i++) {
+      final match = matches[i];
+      final prefix = step.substring(0, match.start);
+      final suffix = step.substring(match.end);
+      if (match.group(2) != null || fragment.hasMatch(prefix) ||
+          imprecise.hasMatch(prefix) || _relativeBefore.hasMatch(prefix) ||
+          _relativeAfter.hasMatch(suffix)) {
+        return null;
+      }
+      if (i > 0) {
+        final previous = matches[i - 1];
+        if (step.substring(previous.end, match.start).trim().isNotEmpty ||
+            scale(previous) <= scale(match)) {
+          return null;
+        }
+      }
+    }
+    final exact = _stepTime(step);
+    if (exact == null || exact.$1 != exact.$2 || exact.$1 > 24 * 3600) return null;
+    return Duration(seconds: exact.$1);
+  }
+
   static RecipeCookEstimate? fromSteps(Iterable<String> steps) {
     var minimum = 0, maximum = 0, timed = 0, count = 0;
     for (final step in steps) {

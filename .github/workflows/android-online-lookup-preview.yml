@@ -1,7 +1,7 @@
-name: Android cooking mode preview
+name: Android cooking timer preview
 on:
   push:
-    branches: [feature/planned-recipe-cooking-mode]
+    branches: [feature/cooking-mode-timer]
     paths:
       - '.github/workflows/android-online-lookup-preview.yml'
       - 'lib/**'
@@ -20,6 +20,7 @@ on:
       - 'test/grocery_checklist_test.dart'
       - 'test/grocery_extras_test.dart'
       - 'test/cooking_mode_test.dart'
+      - 'test/cooking_timer_test.dart'
       - 'test/pantry_separate_panels_test.dart'
       - 'test/cloud_households_preview_test.dart'
       - 'test/offline_sync_demo_test.dart'
@@ -36,7 +37,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   preview:
-    if: github.ref == 'refs/heads/feature/planned-recipe-cooking-mode'
+    if: github.ref == 'refs/heads/feature/cooking-mode-timer'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,20 +63,20 @@ jobs:
           source = gradle.read_text()
           old = 'applicationId = "com.recipeorganizer.recipe_organizer"'
           assert source.count(old) == 1
-          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.cookingmodepreview"'))
+          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.cookingtimerpreview"'))
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           source = manifest.read_text()
           label = 'android:label="recipe_organizer"'
           assert source.count(label) == 1
-          source = source.replace(label, 'android:label="Recipe Organizer Cooking Mode Preview"')
+          source = source.replace(label, 'android:label="Recipe Organizer Cooking Timer Preview"')
           if 'android.permission.INTERNET' not in source:
               assert source.count("<application") == 1
               source = source.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application')
           manifest.write_text(source)
           PY
       - run: flutter pub get
-      - run: flutter test test/cooking_mode_test.dart test/meal_planner_test.dart test/grocery_extras_test.dart
+      - run: flutter test test/cooking_timer_test.dart test/cooking_mode_test.dart test/recipe_cook_estimate_test.dart
       - name: Build preview APK with bounded Maven rate-limit retry
         shell: bash
         run: |
@@ -97,12 +98,12 @@ jobs:
           tool="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)/aapt"
           apk=build/app/outputs/flutter-apk/app-debug.apk
           "$tool" dump badging "$apk" > badging.txt
-          grep -F "package: name='com.recipeorganizer.recipe_organizer.cookingmodepreview'" badging.txt
-          grep -Fx "application-label:'Recipe Organizer Cooking Mode Preview'" badging.txt
+          grep -F "package: name='com.recipeorganizer.recipe_organizer.cookingtimerpreview'" badging.txt
+          grep -Fx "application-label:'Recipe Organizer Cooking Timer Preview'" badging.txt
           grep -Fx "uses-permission: name='android.permission.INTERNET'" badging.txt
-          cp "$apk" RecipeOrganizer-Cooking-Mode-Preview.apk
+          cp "$apk" RecipeOrganizer-Cooking-Timer-Preview.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: android-cooking-mode-preview
-          path: RecipeOrganizer-Cooking-Mode-Preview.apk
+          name: android-cooking-timer-preview
+          path: RecipeOrganizer-Cooking-Timer-Preview.apk
           if-no-files-found: error
