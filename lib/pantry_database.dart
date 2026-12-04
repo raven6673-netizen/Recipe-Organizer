@@ -244,6 +244,11 @@ class PantryDatabase {
     'ORDER BY name COLLATE NOCASE,id',
   );
 
+  ResultSet zeroStockIdentityRows() => database.select(
+    'SELECT id,name,brand,package_size FROM pantry_items WHERE quantity=0 '
+    'ORDER BY name COLLATE NOCASE,id',
+  );
+
   List<PantryItem> load() => _items();
 
   List<PantryItem> findBarcode(String barcode) {

@@ -17,15 +17,41 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
 
   void _reload() => setState(() => _items = widget.store.load(widget.monday));
 
-  Future<void> _mark(GroceryLine item, bool checked) async {
+  Future<void> _addManual() async {
+    final text = await showDialog<String>(
+      context: context, builder: (_) => const _ManualGroceryDialog(),
+    );
+    if (text == null || !mounted) return;
+    await _change(() async {
+      final added = await widget.store.addManual(widget.monday, text);
+      return added ? null : 'That item is already on this week’s list.';
+    });
+  }
+
+  Future<void> _addRestock() async {
+    final selection = await showDialog<List<GroceryRestock>>(
+      context: context,
+      builder: (_) => _RestockDialog(store: widget.store),
+    );
+    if (selection == null || !mounted) return;
+    await _change(() async {
+      final added = await widget.store.addRestock(widget.monday, selection);
+      return 'Added $added pantry items. ${selection.length - added} already on this week’s list.';
+    });
+  }
+
+  Future<void> _change(Future<String?> Function() operation) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await widget.store.mark(widget.monday, item.key, checked);
+      final message = await operation();
+      if (mounted && message != null) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Couldn’t update this checkmark. The list was reloaded.')),
+          const SnackBar(content: Text('Couldn’t update the list. Check your entries and try again.')),
         );
       }
     } finally {
@@ -37,6 +63,11 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
       }
     }
   }
+
+  Future<void> _mark(GroceryLine item, bool checked) => _change(() async {
+    await widget.store.mark(widget.monday, item.key, checked);
+    return null;
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -55,12 +86,60 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
                   style: Theme.of(context).textTheme.titleLarge),
               const Text('Amounts are kept as written. Repeated lines show the number of uses; pantry stock is not subtracted.'),
               const SizedBox(height: 12),
+              Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _addManual,
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add grocery'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _addRestock,
+                    icon: const Icon(Icons.inventory_2_outlined),
+                    label: const Text('Pick from pantry'),
+                  ),
+                ],
+              ),
               if (_busy || snapshot.connectionState != ConnectionState.done)
                 const LinearProgressIndicator(),
               if (snapshot.hasError) ...[
                 const Text('Could not read planned ingredients.'),
                 TextButton(onPressed: _reload, child: const Text('Retry')),
               ] else if (result != null) ...[
+                if (result.extras.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text('Extra groceries', style: Theme.of(context).textTheme.titleMedium),
+                  for (final item in result.extras)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: CheckboxListTile(
+                            key: ValueKey('extra-${item.id}'),
+                            title: Text(item.text),
+                            subtitle: Text(item.fromPantry ? 'Pantry restock' : 'Added by hand'),
+                            contentPadding: EdgeInsets.zero,
+                            value: item.checked,
+                            onChanged: _busy ? null : (checked) => _change(() async {
+                              await widget.store.checkExtra(widget.monday, item.id, checked == true);
+                              return null;
+                            }),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Remove ${item.text} from checklist',
+                          icon: const Icon(Icons.close),
+                          onPressed: _busy ? null : () => _change(() async {
+                            await widget.store.removeExtra(widget.monday, item.id);
+                            return null;
+                          }),
+                        ),
+                      ],
+                    ),
+                  const SizedBox(height: 12),
+                  Text('From planned meals', style: Theme.of(context).textTheme.titleMedium),
+                ],
                 if (result.unavailableMeals != 0)
                   Text('${result.unavailableMeals} planned meals are missing a recipe.'),
                 if (result.mealsWithoutIngredients != 0)
@@ -89,4 +168,108 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
       ),
     );
   }
+}
+
+class _ManualGroceryDialog extends StatefulWidget {
+  const _ManualGroceryDialog();
+
+  @override
+  State<_ManualGroceryDialog> createState() => _ManualGroceryDialogState();
+}
+
+class _ManualGroceryDialogState extends State<_ManualGroceryDialog> {
+  String _text = '';
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Add a grocery item'),
+    content: TextField(
+      autofocus: true,
+      maxLength: GroceryChecklistStore.maxManualLength,
+      decoration: const InputDecoration(labelText: 'Item and amount'),
+      onChanged: (text) => setState(() => _text = text.trim()),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(
+        onPressed: _text.isEmpty ? null : () => Navigator.pop(context, _text),
+        child: const Text('Add to checklist'),
+      ),
+    ],
+  );
+}
+
+class _RestockDialog extends StatefulWidget {
+  const _RestockDialog({required this.store});
+  final GroceryChecklistStore store;
+
+  @override
+  State<_RestockDialog> createState() => _RestockDialogState();
+}
+
+class _RestockDialogState extends State<_RestockDialog> {
+  late final _products = widget.store.restockChoices();
+  final _selected = <int, GroceryRestock>{};
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Pick pantry entries at zero'),
+    content: SizedBox(
+      width: 420,
+      height: MediaQuery.sizeOf(context).height * .40,
+      child: FutureBuilder<List<GroceryRestock>>(
+        future: _products,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) return const Text('Could not read the pantry.');
+          final products = snapshot.data;
+          if (products == null) return const Center(child: CircularProgressIndicator());
+          if (products.isEmpty) return const Text('No pantry entries are at zero stock.');
+          final visible = products.where((item) =>
+              GroceryChecklistStore.restockLabel(item).toLowerCase().contains(_query)).toList();
+          return Column(
+            children: [
+              const Text('Only selected entries are added. Pantry quantities won’t change.'),
+              TextField(
+                decoration: const InputDecoration(labelText: 'Find an out-of-stock entry'),
+                onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
+              ),
+              Expanded(
+                child: visible.isEmpty
+                    ? const Center(child: Text('No entries match.'))
+                    : ListView.builder(
+                        itemCount: visible.length,
+                        itemBuilder: (context, index) {
+                          final item = visible[index];
+                          return CheckboxListTile(
+                            title: Text(GroceryChecklistStore.restockLabel(item)),
+                            contentPadding: EdgeInsets.zero,
+                            value: _selected.containsKey(item.id),
+                            onChanged: _selected.length >= GroceryChecklistStore.maxRestockBatch &&
+                                    !_selected.containsKey(item.id)
+                                ? null : (checked) => setState(() {
+                                      if (checked == true) {
+                                        _selected[item.id] = item;
+                                      } else {
+                                        _selected.remove(item.id);
+                                      }
+                                    }),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          );
+        },
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      FilledButton(
+        onPressed: _selected.isEmpty ? null :
+            () => Navigator.pop(context, _selected.values.toList()),
+        child: const Text('Add selected to checklist'),
+      ),
+    ],
+  );
 }
