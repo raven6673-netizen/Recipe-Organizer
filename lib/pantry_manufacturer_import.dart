@@ -14,9 +14,11 @@ class PantryManufacturerDraft {
     required this.size,
     required this.barcode,
     required this.fields,
+    this.requiresBarcodeMatch = false,
   });
 
   final String title, size, barcode;
+  final bool requiresBarcodeMatch;
   final Map<PantryLabelField, String> fields;
 }
 
@@ -24,6 +26,33 @@ class PantryManufacturerImport {
   static Future<String> Function(Uri)? testFetch;
   static const _limit = 2 * 1024 * 1024;
   static final _path = RegExp(r'^/products/[a-z0-9-]+/[a-z0-9-]+/?$');
+  static const _kkHost = 'kikkomanusa.com';
+
+  // The site does not print UPCs in its HTML. These two consumer pages
+  // are cross-checked against the manufacturer's catalog item numbers and
+  // package sizes. Never guess the barcode for other Kikkoman listings.
+  static const _kk = {
+    '/products/hoisin-sauce/': (
+      title: 'Hoisin Sauce', size: '9.3 WT OZ', item: '01540', barcode: '041390015403',
+    ),
+    '/products/gluten-free-hoisin-sauce/': (
+      title: 'Gluten-Free Hoisin Sauce', size: '13.2 FL OZ', item: '02435', barcode: '041390024351',
+    ),
+  };
+  static final _kkMeasure = RegExp(r'^[<>]?\s*\d+(?:\.\d+)?\s*(?:g|mg|mcg|µg)$', caseSensitive: false);
+  static final _kkPercent = RegExp(r'^[<>]?\s*\d+(?:\.\d+)?\s*%$');
+
+  static Uri? knownKikkomanPageForBarcode(String code) {
+    final normalized = pantryBarcodeKey(code.trim());
+    if (normalized == null) return null;
+    for (final entry in _kk.entries) {
+      if (pantryBarcodeKey(entry.value.barcode) == normalized) {
+        return Uri.https(_kkHost, entry.key);
+      }
+    }
+    return null;
+  }
+
   static const _smartHost = 'smartlabel.pepsico.info';
   static const _smartDataHost = 'smartlabel.myproduct.info';
   static final _smartPath = RegExp(r'^/(\d{12})-(\d{4})-en-US/(?:index\.html)?$');
@@ -38,6 +67,11 @@ class PantryManufacturerImport {
   static Uri? supportedPage(String raw) {
     final uri = PantryManufacturerSource.productPage(raw);
     if (uri == null || uri.hasQuery) return null;
+    if (uri.host == _kkHost || uri.host == 'www.$_kkHost') {
+      final path = uri.path.replaceFirst(RegExp(r'/\.$'), '/');
+      final normalized = path.endsWith('/') ? path : '$path/';
+      return _kk.containsKey(normalized) ? Uri.https(_kkHost, normalized) : null;
+    }
     if (uri.host == _smartHost) {
       final match = _smartPath.firstMatch(uri.path);
       if (match == null || pantryBarcodeKey(match[1]!) == null) return null;
@@ -56,6 +90,7 @@ class PantryManufacturerImport {
     if (uri == null) throw const FormatException('This manufacturer is not supported for direct import yet.');
     final fixture = testFetch;
     final body = fixture != null ? await fixture(uri) : await _download(uri);
+    if (uri.host == _kkHost) return parseKikkoman(uri, body);
     if (uri.host != _smartHost) return parse(uri, body);
     final expected = uri.replace(host: _smartDataHost,
       path: uri.path.replaceFirst('index.html', 'product.json'));
@@ -154,6 +189,89 @@ class PantryManufacturerImport {
         PantryLabelField.ingredients: ingredients,
         if (warnings.isNotEmpty) PantryLabelField.claims: warnings,
       },
+    );
+  }
+
+  static PantryManufacturerDraft parseKikkoman(Uri page, String markup) {
+    final identity = page.host == _kkHost ? _kk[page.path] : null;
+    final doc = html.parse(markup);
+    final canonical = doc.querySelector('link[rel="canonical"]')?.attributes['href'];
+    if (identity == null || canonical == null || supportedPage(canonical) != page) {
+      throw const FormatException('Kikkoman did not return the selected product.');
+    }
+    final panels = doc.querySelectorAll('.col-details');
+    if (panels.length != 1) {
+      throw const FormatException('Could not identify a single Kikkoman product.');
+    }
+    final container = panels.single;
+    final title = _text(container.querySelector('h1.title')?.text ?? '');
+    final sizes = container.querySelectorAll('.variation-menu a.btn-filter');
+    final productImages = doc.querySelectorAll('.product-image img.wp-post-image');
+    final imageUri = Uri.tryParse(productImages.length == 1
+        ? productImages.single.attributes['src'] ?? '' : '');
+    if (title != identity.title || sizes.length != 1 ||
+        !sizes.single.classes.contains('active') ||
+        supportedPage(sizes.single.attributes['href'] ?? '') != page ||
+        _text(sizes.single.text).toUpperCase() != identity.size ||
+        imageUri == null || imageUri.host != _kkHost ||
+        imageUri.pathSegments.isEmpty ||
+        !imageUri.pathSegments.last.startsWith('${identity.item}-')) {
+      throw const FormatException('Kikkoman package details could not be confirmed.');
+    }
+    final productInfo = container.querySelectorAll('#product-info');
+    if (productInfo.length != 1) {
+      throw const FormatException('Could not locate the Kikkoman label panel.');
+    }
+    final info = productInfo.single;
+    Element section(String label) {
+      final matches = info.querySelectorAll('.info-section').where((section) =>
+          _text(section.querySelector('.section-label')?.text ?? '') == label);
+      if (matches.length != 1) {
+        throw const FormatException('Kikkoman label section is incomplete.');
+      }
+      return matches.single;
+    }
+
+    final ingredientContent = section('Ingredients').querySelector('.section-content');
+    final ingredientText = ingredientContent == null ? '' : _text(_visibleText(ingredientContent));
+    final summary = section('Nutrition Facts');
+    final serving = _text(summary.querySelector('.serving-size')?.text ?? '');
+    final servings = _text(summary.querySelector('.servings')?.text ?? '');
+    final calories = _text(summary.querySelector('.calories')?.text ?? '');
+    final nutritionPanels = info.querySelectorAll('.nutrition-panel');
+    if (ingredientText.isEmpty || !serving.toLowerCase().startsWith('serving size ') ||
+        !RegExp(r'^calories\s+\d+$', caseSensitive: false).hasMatch(calories) ||
+        nutritionPanels.length != 1) {
+      throw const FormatException('Kikkoman ingredients or Nutrition Facts are incomplete.');
+    }
+    final lines = ['Nutrition Facts', if (servings.isNotEmpty) servings, serving, calories];
+    var measurements = 0;
+    for (final row in nutritionPanels.single.querySelectorAll('.nutrition-row')) {
+      final label = _text(row.querySelector('.label')?.text ?? '');
+      final quantity = _text(row.querySelector('.value-gram')?.text ?? '');
+      final percent = _text(row.querySelector('.value-percent')?.text ?? '');
+      // Some website rows contain a placeholder unit but no printed number.
+      if (label.isEmpty || !_kkMeasure.hasMatch(quantity)) continue;
+      measurements++;
+      lines.add('$label $quantity${_kkPercent.hasMatch(percent) ? ' $percent' : ''}');
+    }
+    if (measurements < 4) {
+      throw const FormatException('Kikkoman nutrient amounts are incomplete.');
+    }
+    final warning = _warnings.firstMatch(ingredientText);
+    final ingredients = warning == null ? ingredientText : ingredientText.substring(0, warning.start).trim();
+    final warnings = warning == null ? '' : ingredientText.substring(warning.start).trim();
+    final fields = {
+      PantryLabelField.nutrition: lines.join('\n'),
+      PantryLabelField.ingredients: ingredients,
+      if (warnings.isNotEmpty) PantryLabelField.claims: warnings,
+    };
+    if (ingredients.isEmpty || fields.values.any((value) => value.length > PantryPrintedLabel.maxLength)) {
+      throw const FormatException('Kikkoman label text is incomplete or too long.');
+    }
+    return PantryManufacturerDraft(
+      title: title, size: identity.size, barcode: identity.barcode,
+      fields: fields, requiresBarcodeMatch: true,
     );
   }
 

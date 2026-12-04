@@ -1,7 +1,7 @@
-name: Android SmartLabel preview
+name: Android Kikkoman label preview
 on:
   push:
-    branches: [feature/pepsico-smartlabel-import]
+    branches: [feature/kikkoman-label-import]
     paths:
       - '.github/workflows/android-online-lookup-preview.yml'
       - 'lib/**'
@@ -17,6 +17,7 @@ on:
       - 'test/offline_sync_demo_test.dart'
       - 'test/household_share_review_test.dart'
       - 'test/pantry_smartlabel_test.dart'
+      - 'test/pantry_kikkoman_import_test.dart'
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,7 +26,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   preview:
-    if: github.ref == 'refs/heads/feature/pepsico-smartlabel-import'
+    if: github.ref == 'refs/heads/feature/kikkoman-label-import'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -51,13 +52,13 @@ jobs:
           source = gradle.read_text()
           old = 'applicationId = "com.recipeorganizer.recipe_organizer"'
           assert source.count(old) == 1
-          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.smartlabelpreview"'))
+          gradle.write_text(source.replace(old, 'applicationId = "com.recipeorganizer.recipe_organizer.kikkomanlabelpreview"'))
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           source = manifest.read_text()
           label = 'android:label="recipe_organizer"'
           assert source.count(label) == 1
-          source = source.replace(label, 'android:label="Recipe Organizer SmartLabel Preview"')
+          source = source.replace(label, 'android:label="Recipe Organizer Kikkoman Label Preview"')
           if 'android.permission.INTERNET' not in source:
               assert source.count("<application") == 1
               source = source.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\n    <application')
@@ -85,12 +86,12 @@ jobs:
           tool="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)/aapt"
           apk=build/app/outputs/flutter-apk/app-debug.apk
           "$tool" dump badging "$apk" > badging.txt
-          grep -F "package: name='com.recipeorganizer.recipe_organizer.smartlabelpreview'" badging.txt
-          grep -Fx "application-label:'Recipe Organizer SmartLabel Preview'" badging.txt
+          grep -F "package: name='com.recipeorganizer.recipe_organizer.kikkomanlabelpreview'" badging.txt
+          grep -Fx "application-label:'Recipe Organizer Kikkoman Label Preview'" badging.txt
           grep -Fx "uses-permission: name='android.permission.INTERNET'" badging.txt
-          cp "$apk" RecipeOrganizer-SmartLabel-Preview.apk
+          cp "$apk" RecipeOrganizer-Kikkoman-Label-Preview.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: android-smartlabel-preview
-          path: RecipeOrganizer-SmartLabel-Preview.apk
+          name: android-kikkoman-label-preview
+          path: RecipeOrganizer-Kikkoman-Label-Preview.apk
           if-no-files-found: error

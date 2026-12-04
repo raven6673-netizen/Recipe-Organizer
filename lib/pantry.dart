@@ -176,7 +176,7 @@ class _PantryState extends State<Pantry> {
               if (canImport)
                 const Text('Check website information against the exact package.')
               else
-                const Text('Link saved for reference only. Direct import supports Campbell’s and PepsiCo SmartLabel product pages.'),
+                const Text('Link saved for reference only. Direct import supports Campbell’s, PepsiCo SmartLabel, and selected Kikkoman pages.'),
             ],
             TextButton(
               onPressed: () => Navigator.pop(context, _FactsAction.editLink),

@@ -25,6 +25,7 @@ class _PantryManufacturerImportDialogState extends State<PantryManufacturerImpor
       final scannedCode = pantryBarcodeKey(widget.item.barcode ?? '');
       final websiteCode = pantryBarcodeKey(draft?.barcode ?? '');
       final mismatch = scannedCode != null && websiteCode != null && scannedCode != websiteCode;
+      final needsBarcode = draft?.requiresBarcodeMatch == true && scannedCode == null;
       return AlertDialog(
         title: const Text('Review manufacturer label'),
         content: SingleChildScrollView(
@@ -53,7 +54,9 @@ class _PantryManufacturerImportDialogState extends State<PantryManufacturerImpor
                   const Text('Warnings on website'),
                   SelectableText(warnings),
                 ],
-                if (!mismatch)
+                if (needsBarcode)
+                  const Text('Scan or enter your package barcode in the pantry item before importing this label.'),
+                if (!mismatch && !needsBarcode)
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('This website label matches my product and package'),
@@ -68,7 +71,7 @@ class _PantryManufacturerImportDialogState extends State<PantryManufacturerImpor
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
           FilledButton(
-            onPressed: draft == null || mismatch || !_checked ? null
+            onPressed: draft == null || mismatch || needsBarcode || !_checked ? null
                 : () => Navigator.pop(context, draft.fields),
             child: const Text('Save website label'),
           ),

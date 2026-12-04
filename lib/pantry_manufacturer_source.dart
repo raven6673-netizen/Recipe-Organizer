@@ -18,7 +18,11 @@ class PantryManufacturerSource {
   static const _campbell = PantryManufacturerHint(
     'The Campbell’s Company', 'www.campbells.com', 'https://www.thecampbellscompany.com/',
   );
+  static const _kikkoman = PantryManufacturerHint(
+    'Kikkoman Corporation', 'kikkomanusa.com', 'https://www.kikkoman.com/en/corporate/about/profile/',
+  );
   static const _parentByBrand = {
+    'kikkoman': _kikkoman,
     'cheetos': _pepsi,
     'lays': _pepsi,
     'fritos': _pepsi,

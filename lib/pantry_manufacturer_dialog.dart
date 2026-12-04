@@ -74,6 +74,8 @@ class _PantryManufacturerDialogState extends State<PantryManufacturerDialog> {
     final page = PantryManufacturerSource.productPage(_url.text);
     final hint = PantryManufacturerSource.parentHint(widget.product);
     final official = PantryManufacturerSource.officialLabelSearch(widget.product);
+    final exactPage = PantryManufacturerImport.knownKikkomanPageForBarcode(product.barcode);
+    final showMatch = exactPage != null && exactPage != PantryManufacturerImport.supportedPage(_url.text);
     final identity = [
       if (product.brand.isNotEmpty) 'Brand: ${product.brand}',
       if (product.name.isNotEmpty) 'Product: ${product.name}',
@@ -121,6 +123,14 @@ class _PantryManufacturerDialogState extends State<PantryManufacturerDialog> {
               ),
             if (page != null && PantryManufacturerImport.supportedPage(_url.text) == null)
               const Text('This page can be saved for reference, but it does not support direct import.'),
+            if (showMatch)
+              TextButton(
+                onPressed: () => setState(() {
+                  _url.text = exactPage.toString();
+                  _checked = false;
+                }),
+                child: const Text('Use Kikkoman page for this barcode'),
+              ),
             if (hint != null) ...[
               Text('Parent company: ${hint.parent}'),
               TextButton(
