@@ -19,7 +19,7 @@ String label({bool gf = false}) {
   return '''
 <link rel="canonical" href="${gf ? glutenFree : regular}">
 <div class="product-image">
-  <img class="wp-post-image" src="https://kikkomanusa.com/wp-content/uploads/${gf ? '02435' : '01540'}-Synthetic.webp">
+  <img class="wp-post-image" ${gf ? 'src' : 'src="data:image/svg+xml,placeholder" data-lazy-src'}="https://kikkomanusa.com/wp-content/uploads/${gf ? '02435' : '01540'}-Synthetic.webp">
 </div>
 <div class="col-details">
   <h1 class="title">${gf ? 'Gluten-Free Hoisin Sauce' : 'Hoisin Sauce'}</h1>

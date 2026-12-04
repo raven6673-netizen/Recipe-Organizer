@@ -207,8 +207,10 @@ class PantryManufacturerImport {
     final title = _text(container.querySelector('h1.title')?.text ?? '');
     final sizes = container.querySelectorAll('.variation-menu a.btn-filter');
     final productImages = doc.querySelectorAll('.product-image img.wp-post-image');
-    final imageUri = Uri.tryParse(productImages.length == 1
-        ? productImages.single.attributes['src'] ?? '' : '');
+    final image = productImages.length == 1 ? productImages.single : null;
+    final imageUri = Uri.tryParse(
+      image?.attributes['data-lazy-src'] ?? image?.attributes['src'] ?? '',
+    );
     if (title != identity.title || sizes.length != 1 ||
         !sizes.single.classes.contains('active') ||
         supportedPage(sizes.single.attributes['href'] ?? '') != page ||
