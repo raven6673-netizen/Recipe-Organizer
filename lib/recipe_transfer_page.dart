@@ -122,8 +122,10 @@ class _RecipeTransferPageState extends State<RecipeTransferPage> {
         if (_catalog != null) _catalog = _store.catalog(_household);
       });
     } on FormatException {
-      if (mounted) setState(() => _status =
-          'This isn’t a supported recipe transfer file, or it exceeds the limits. Nothing was imported.');
+      if (mounted) {
+        setState(() => _status =
+            'This isn’t a supported recipe transfer file, or it exceeds the limits. Nothing was imported.');
+      }
     } catch (_) {
       if (mounted) setState(() => _status = 'Nothing was imported. Try reopening the file.');
     } finally {
