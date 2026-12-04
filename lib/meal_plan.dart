@@ -27,6 +27,9 @@ String _dayKey(DateTime day) {
 
 typedef MealChoice = ({String id, String title});
 typedef PlannedMeal = ({String id, String title, bool available, bool cooked});
+typedef WeekCopyMeal = ({DateTime day, MealSlot slot, String recipeId, String title});
+typedef WeekCopyPreview = ({List<WeekCopyMeal> meals, int occupied, int unavailable});
+
 typedef MealWeek = ({
   Map<(String, MealSlot), PlannedMeal> entries,
   List<MealChoice> cookbook,
@@ -95,6 +98,69 @@ class MealPlanStore {
           (id: row['id'] as String, title: title),
     ];
     return (entries: Map<(String, MealSlot), PlannedMeal>.unmodifiable(byDay), cookbook: List<MealChoice>.unmodifiable(cookbook));
+  }
+
+  Future<WeekCopyPreview> previewPreviousWeek(DateTime week) async {
+    final destination = mealWeekStart(week);
+    final source = destination.subtract(const Duration(days: 7));
+    final db = (await open()).db;
+    final meals = <WeekCopyMeal>[];
+    var occupied = 0;
+    var unavailable = 0;
+    for (final row in db.select(r"""
+      SELECT date(p.plan_date, '+7 days') AS target_day, p.slot, p.recipe_id,
+        json_extract(r.payload, '$.title') AS title, t.recipe_id AS occupied
+      FROM meal_plan p
+      LEFT JOIN recipes r ON r.id=p.recipe_id AND r.deleted_at IS NULL
+      LEFT JOIN meal_plan t ON t.plan_date=date(p.plan_date, '+7 days') AND t.slot=p.slot
+      WHERE p.plan_date>=? AND p.plan_date<?
+      ORDER BY p.plan_date,
+        CASE p.slot WHEN 'breakfast' THEN 1 WHEN 'lunch' THEN 2 ELSE 3 END
+    """, [_dayKey(source), _dayKey(destination)])) {
+      final title = row['title'];
+      if (row['occupied'] != null) {
+        occupied++;
+      } else if (title is! String) {
+        unavailable++;
+      } else {
+        meals.add((
+          day: DateTime.parse("${row['target_day']}T00:00:00Z"),
+          slot: MealSlot.values.byName(row['slot'] as String),
+          recipeId: row['recipe_id'] as String,
+          title: title,
+        ));
+      }
+    }
+    return (meals: List<WeekCopyMeal>.unmodifiable(meals), occupied: occupied, unavailable: unavailable);
+  }
+
+  /// Copy only reviewed assignments that still match, without touching any
+  /// destination meal. The default cooked flag is false for each new slot.
+  Future<int> copyPreviousWeek(DateTime week, List<WeekCopyMeal> reviewed) async {
+    final destination = mealWeekStart(week);
+    final end = destination.add(const Duration(days: 7));
+    if (reviewed.length > 21 || reviewed.any((meal) =>
+        mealDate(meal.day).isBefore(destination) || !mealDate(meal.day).isBefore(end))) {
+      throw ArgumentError('Reviewed meals must be in the destination week.');
+    }
+    final database = await open();
+    final db = database.db;
+    var added = 0;
+    database.transaction(() {
+      for (final meal in reviewed) {
+        db.execute(r"""
+          INSERT INTO meal_plan(plan_date,slot,recipe_id,last_known_title)
+          SELECT ?, p.slot, r.id, json_extract(r.payload, '$.title')
+          FROM meal_plan p JOIN recipes r ON r.id=p.recipe_id AND r.deleted_at IS NULL
+          WHERE p.plan_date=? AND p.slot=? AND p.recipe_id=?
+            AND json_extract(r.payload, '$.title')=?
+          ON CONFLICT(plan_date,slot) DO NOTHING
+        """, [_dayKey(meal.day), _dayKey(meal.day.subtract(const Duration(days: 7))),
+          meal.slot.name, meal.recipeId, meal.title]);
+        added += db.select('SELECT changes() AS count').single['count'] as int;
+      }
+    });
+    return added;
   }
 
   Future<Recipe?> openRecipe(String id) async {

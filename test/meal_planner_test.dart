@@ -111,6 +111,72 @@ void main() {
     expect((await dinner())?.cooked, isFalse);
   });
 
+  test('reviews and copies only matching, available previous-week meals into empty slots', () async {
+    final spare = Recipe(id: 'spare', title: 'Spare soup', ingredients: [], steps: ['Serve.']);
+    final gone = Recipe(id: 'gone', title: 'Removed recipe', ingredients: [], steps: ['Serve.']);
+    final db = memoryCookbook()
+      ..put(soup.toJson())..put(salad.toJson())..put(spare.toJson())..put(gone.toJson());
+    final store = MealPlanStore(database: db);
+    final prior = DateTime.utc(2026, 12, 28);
+    final week = DateTime.utc(2027, 1, 4);
+    final priorTuesday = prior.add(const Duration(days: 1));
+    final tuesday = week.add(const Duration(days: 1));
+    await store.assign(prior, MealSlot.breakfast, soup.id);
+    await store.assign(prior, MealSlot.lunch, soup.id);
+    await store.assign(prior, MealSlot.dinner, gone.id);
+    await store.assign(priorTuesday, MealSlot.breakfast, soup.id);
+    await store.assign(priorTuesday, MealSlot.dinner, spare.id);
+    await store.setCooked(prior, MealSlot.breakfast, soup.id, true);
+    await store.assign(week, MealSlot.lunch, salad.id);
+    await store.setCooked(week, MealSlot.lunch, salad.id, true);
+    db.save([soup.toJson(), salad.toJson(), spare.toJson()]);
+    final preview = await store.previewPreviousWeek(week);
+    expect(preview.meals.map((m) => (m.day, m.slot)), [
+      (week, MealSlot.breakfast),
+      (tuesday, MealSlot.breakfast),
+      (tuesday, MealSlot.dinner),
+    ]);
+    expect(preview.occupied, 1);
+    expect(preview.unavailable, 1);
+    await store.assign(tuesday, MealSlot.breakfast, salad.id);
+    db.put({...spare.toJson(), 'title': 'Changed after review'});
+    expect(await store.copyPreviousWeek(week, preview.meals), 1);
+    expect(await store.copyPreviousWeek(week, preview.meals), 0);
+    final destination = await store.week(week);
+    expect(MealPlanStore.at(destination, week, MealSlot.breakfast)?.cooked, isFalse);
+    expect(MealPlanStore.at(destination, week, MealSlot.lunch)?.cooked, isTrue);
+    expect(MealPlanStore.at(destination, tuesday, MealSlot.breakfast)?.id, salad.id);
+    expect(MealPlanStore.at(destination, tuesday, MealSlot.dinner), isNull);
+    expect(MealPlanStore.at(await store.week(prior), prior, MealSlot.breakfast)?.cooked, isTrue);
+    final other = MealPlanStore(householdId: 1, database: memoryCookbook()..put(soup.toJson()));
+    expect(await other.copyPreviousWeek(week, preview.meals), 0);
+  });
+
+  testWidgets('reviews and confirms copying last week from Planner', (tester) async {
+    final db = memoryCookbook()..put(soup.toJson());
+    final store = MealPlanStore(database: db);
+    final week = DateTime.utc(2027, 1, 4);
+    await store.assign(week.subtract(const Duration(days: 7)), MealSlot.dinner, soup.id);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: MealPlanner(store: store, today: () => week),
+    ))));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+    final copy = find.text('Copy previous week');
+    await tap(copy);
+    expect(find.textContaining('Dinner: Example soup'), findsOneWidget);
+    await tap(find.text('Cancel'));
+    expect((await store.week(week)).entries, isEmpty);
+    await tap(copy);
+    await tap(find.text('Copy 1 meal'));
+    expect(find.text('Copied 1 meal.'), findsOneWidget);
+    expect(MealPlanStore.at(await store.week(week), week, MealSlot.dinner)?.id, soup.id);
+  });
+
   testWidgets('opens Planner from the app and persists a choice across tab visits', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final cookbook = memoryCookbook()..put(soup.toJson())..put(salad.toJson());

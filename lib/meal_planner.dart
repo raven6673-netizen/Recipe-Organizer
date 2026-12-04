@@ -35,6 +35,76 @@ class _MealPlannerState extends State<MealPlanner> {
     });
   }
 
+  Future<void> _reusePreviousWeek() async {
+    if (_saving) return;
+    final destination = _monday;
+    setState(() => _saving = true);
+    try {
+      final preview = await _store.previewPreviousWeek(destination);
+      if (!mounted) return;
+      final dates = MaterialLocalizations.of(context);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: const Text('Copy previous week'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Fill empty meal slots for the week of ${dates.formatShortDate(destination)}. '
+                  'Existing meals stay as they are. Copied meals start as not cooked.'),
+              const SizedBox(height: 12),
+              if (preview.meals.isEmpty)
+                const Text('No meals to copy into empty slots.'),
+              for (final meal in preview.meals)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text('${dates.formatShortDate(meal.day)} · ${meal.slot.label}: ${meal.title}'),
+                ),
+              if (preview.occupied > 0)
+                Text('Occupied slots skipped: ${preview.occupied}'),
+              if (preview.unavailable > 0)
+                Text('Unavailable recipes skipped: ${preview.unavailable}'),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(preview.meals.isEmpty ? 'Close' : 'Cancel'),
+            ),
+            if (preview.meals.isNotEmpty)
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text('Copy ${preview.meals.length} ${preview.meals.length == 1 ? 'meal' : 'meals'}'),
+              ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      final added = await _store.copyPreviousWeek(destination, preview.meals);
+      if (!mounted) return;
+      final skipped = preview.meals.length - added;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Copied $added ${added == 1 ? 'meal' : 'meals'}.'
+            '${skipped > 0 ? ' Skipped $skipped that changed after review.' : ''}'),
+      ));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Couldn’t copy meals. Try again.'),
+        ));
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _week = _store.week(_monday);
+        });
+      }
+    }
+  }
+
   Future<void> _choose(MealWeek week, DateTime day, MealSlot slot) async {
     if (_saving) return;
     final current = MealPlanStore.at(week, day, slot);
@@ -135,6 +205,14 @@ class _MealPlannerState extends State<MealPlanner> {
                 ),
               ),
             ),
+          ),
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: const Icon(Icons.copy_outlined),
+            label: const Text('Copy previous week'),
+            onPressed: _saving ? null : _reusePreviousWeek,
           ),
         ),
         if (_saving) const LinearProgressIndicator(),
