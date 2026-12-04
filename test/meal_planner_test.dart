@@ -77,6 +77,40 @@ void main() {
     expect((await primary.week(day)).entries, hasLength(1));
   });
 
+  test('migrates existing slots and sets cooked only on the expected meal', () async {
+    final db = memoryCookbook()..put(soup.toJson())..put(salad.toJson());
+    db.db.execute('''
+      CREATE TABLE meal_plan (
+        plan_date TEXT NOT NULL, slot TEXT NOT NULL, recipe_id TEXT NOT NULL,
+        last_known_title TEXT NOT NULL, PRIMARY KEY(plan_date,slot)
+      )
+    ''');
+    db.db.execute("INSERT INTO meal_plan VALUES ('2027-01-05','dinner','soup','Old title')");
+    final day = DateTime.utc(2027, 1, 5);
+    final store = MealPlanStore(database: db);
+    Future<PlannedMeal?> dinner() async =>
+        MealPlanStore.at(await store.week(day), day, MealSlot.dinner);
+    expect((await dinner())?.title, soup.title);
+    expect((await dinner())?.cooked, isFalse);
+    await store.assign(day, MealSlot.lunch, soup.id);
+    await store.setCooked(day, MealSlot.dinner, soup.id, true);
+    expect((await dinner())?.cooked, isTrue);
+    expect(MealPlanStore.at(await store.week(day), day, MealSlot.lunch)?.cooked, isFalse);
+    await store.assign(day, MealSlot.dinner, soup.id);
+    expect((await dinner())?.cooked, isTrue);
+    await store.assign(day, MealSlot.dinner, salad.id);
+    expect((await dinner())?.cooked, isFalse);
+    await expectLater(store.setCooked(day, MealSlot.dinner, soup.id, true), throwsStateError);
+    expect((await dinner())?.cooked, isFalse);
+    await store.setCooked(day, MealSlot.dinner, salad.id, true);
+    final reopened = MealPlanStore(database: db);
+    expect(MealPlanStore.at(await reopened.week(day), day, MealSlot.dinner)?.cooked, isTrue);
+    db.save([soup.toJson()]);
+    await expectLater(store.setCooked(day, MealSlot.dinner, salad.id, true), throwsStateError);
+    await store.setCooked(day, MealSlot.dinner, salad.id, false);
+    expect((await dinner())?.cooked, isFalse);
+  });
+
   testWidgets('opens Planner from the app and persists a choice across tab visits', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final cookbook = memoryCookbook()..put(soup.toJson())..put(salad.toJson());
@@ -109,6 +143,9 @@ void main() {
     expect(find.text(salad.title), findsNothing);
     await tap(find.text(soup.title));
     expect(find.descendant(of: dinner, matching: find.text(soup.title)), findsOneWidget);
+    await tap(dinner);
+    await tap(find.text('Mark cooked'));
+    expect(find.descendant(of: dinner, matching: find.text('Cooked')), findsOneWidget);
     await tap(find.byTooltip('Next week'));
     expect(find.text(soup.title), findsNothing);
     await tap(find.text('This week'));
@@ -116,6 +153,10 @@ void main() {
     await tap(tab('Home'));
     await tap(tab('Planner'));
     expect(find.text(soup.title), findsOneWidget);
+    await tap(dinner);
+    expect(find.descendant(of: dinner, matching: find.text('Cooked')), findsOneWidget);
+    await tap(find.text('Undo cooked'));
+    expect(find.text('Cooked'), findsNothing);
     await tap(dinner);
     await tap(find.text('Clear meal'));
     expect(find.text(soup.title), findsNothing);

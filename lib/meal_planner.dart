@@ -5,7 +5,9 @@ import 'grocery_checklist.dart';
 import 'grocery_checklist_page.dart';
 import 'meal_plan.dart';
 
-typedef _MealAction = ({String? recipeId, bool view});
+enum _MealActionKind { assign, open, clear, markCooked, markNotCooked }
+
+typedef _MealAction = ({String? recipeId, _MealActionKind kind});
 
 class MealPlanner extends StatefulWidget {
   const MealPlanner({super.key, this.householdId = 0, this.store, this.today});
@@ -42,15 +44,14 @@ class _MealPlannerState extends State<MealPlanner> {
       builder: (_) => _MealPicker(
         title: '${slot.label}: $label',
         recipes: week.cookbook,
-        canClear: current != null,
-        openRecipeId: current != null && current.available ? current.id : null,
+        current: current,
       ),
     );
     if (action == null || !mounted) return;
     setState(() => _saving = true);
     try {
       final recipeId = action.recipeId;
-      if (action.view && recipeId != null) {
+      if (action.kind == _MealActionKind.open && recipeId != null) {
         final recipe = await _store.openRecipe(recipeId);
         if (!mounted) return;
         if (recipe == null) throw StateError('The scheduled recipe was deleted.');
@@ -59,15 +60,19 @@ class _MealPlannerState extends State<MealPlanner> {
             recipe: recipe, cookingDatabase: _store.open,
           )),
         );
-      } else if (recipeId == null) {
+      } else if (action.kind == _MealActionKind.clear) {
         await _store.clear(day, slot);
-      } else {
-        await _store.assign(day, slot, recipeId);
+      } else if (recipeId != null) {
+        if (action.kind == _MealActionKind.assign) {
+          await _store.assign(day, slot, recipeId);
+        } else {
+          await _store.setCooked(day, slot, recipeId, action.kind == _MealActionKind.markCooked);
+        }
       }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(action.view
+          SnackBar(content: Text(action.kind == _MealActionKind.open
               ? 'This recipe is no longer available.'
               : 'Couldn’t save this meal. Try choosing a recipe again.')),
         );
@@ -201,8 +206,16 @@ class _DayPlan extends StatelessWidget {
     key: ValueKey((day, slot)),
     dense: true,
     title: Text(slot.label),
-    subtitle: Text(meal == null ? 'Not planned' :
-        (meal.available ? meal.title : '${meal.title} (recipe unavailable)')),
+    isThreeLine: meal?.cooked ?? false,
+    subtitle: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(meal == null ? 'Not planned' :
+            (meal.available ? meal.title : '${meal.title} (recipe unavailable)')),
+        if (meal?.cooked ?? false) const Text('Cooked'),
+      ],
+    ),
     trailing: Icon(meal == null ? Icons.add : Icons.edit_outlined),
     onTap: busy || (meal == null && week.cookbook.isEmpty)
         ? null : () => choose(day, slot),
@@ -211,12 +224,11 @@ class _DayPlan extends StatelessWidget {
 
 class _MealPicker extends StatefulWidget {
   const _MealPicker({
-    required this.title, required this.recipes, required this.canClear, this.openRecipeId,
+    required this.title, required this.recipes, this.current,
   });
   final String title;
   final List<MealChoice> recipes;
-  final bool canClear;
-  final String? openRecipeId;
+  final PlannedMeal? current;
 
   @override
   State<_MealPicker> createState() => _MealPickerState();
@@ -227,6 +239,7 @@ class _MealPickerState extends State<_MealPicker> {
 
   @override
   Widget build(BuildContext context) {
+    final current = widget.current;
     final recipes = widget.recipes
         .where((item) => item.title.toLowerCase().contains(_query))
         .toList();
@@ -237,6 +250,18 @@ class _MealPickerState extends State<_MealPicker> {
         height: MediaQuery.sizeOf(context).height * .36,
         child: Column(
           children: [
+            if (current != null && (current.available || current.cooked))
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  icon: Icon(current.cooked ? Icons.undo : Icons.check),
+                  label: Text(current.cooked ? 'Undo cooked' : 'Mark cooked'),
+                  onPressed: () => Navigator.pop<_MealAction>(context, (
+                    recipeId: current.id,
+                    kind: current.cooked ? _MealActionKind.markNotCooked : _MealActionKind.markCooked,
+                  )),
+                ),
+              ),
             TextField(
               decoration: const InputDecoration(labelText: 'Find a recipe'),
               onChanged: (text) => setState(() => _query = text.trim().toLowerCase()),
@@ -250,7 +275,7 @@ class _MealPickerState extends State<_MealPicker> {
                         final recipe = recipes[index];
                         return ListTile(
                           title: Text(recipe.title),
-                          onTap: () => Navigator.pop<_MealAction>(context, (recipeId: recipe.id, view: false)),
+                          onTap: () => Navigator.pop<_MealAction>(context, (recipeId: recipe.id, kind: _MealActionKind.assign)),
                         );
                       },
                     ),
@@ -259,14 +284,14 @@ class _MealPickerState extends State<_MealPicker> {
         ),
       ),
       actions: [
-        if (widget.openRecipeId case final id?)
+        if (current != null && current.available)
           TextButton(
-            onPressed: () => Navigator.pop<_MealAction>(context, (recipeId: id, view: true)),
+            onPressed: () => Navigator.pop<_MealAction>(context, (recipeId: current.id, kind: _MealActionKind.open)),
             child: const Text('Open recipe card'),
           ),
-        if (widget.canClear)
+        if (current != null)
           TextButton(
-            onPressed: () => Navigator.pop<_MealAction>(context, (recipeId: null, view: false)),
+            onPressed: () => Navigator.pop<_MealAction>(context, (recipeId: null, kind: _MealActionKind.clear)),
             child: const Text('Clear meal'),
           ),
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),

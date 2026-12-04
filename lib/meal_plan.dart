@@ -26,7 +26,7 @@ String _dayKey(DateTime day) {
 }
 
 typedef MealChoice = ({String id, String title});
-typedef PlannedMeal = ({String id, String title, bool available});
+typedef PlannedMeal = ({String id, String title, bool available, bool cooked});
 typedef MealWeek = ({
   Map<(String, MealSlot), PlannedMeal> entries,
   List<MealChoice> cookbook,
@@ -47,9 +47,20 @@ class MealPlanStore {
         slot TEXT NOT NULL CHECK(slot IN ('breakfast','lunch','dinner')),
         recipe_id TEXT NOT NULL,
         last_known_title TEXT NOT NULL,
+        cooked INTEGER NOT NULL DEFAULT 0 CHECK(cooked IN (0,1)),
         PRIMARY KEY(plan_date,slot)
       )
     ''');
+    bool hasCooked() => result.db.select('PRAGMA table_info(meal_plan)')
+        .any((column) => column['name'] == 'cooked');
+    if (!hasCooked()) {
+      result.transaction(() {
+        if (!hasCooked()) {
+          result.db.execute('ALTER TABLE meal_plan ADD COLUMN cooked INTEGER NOT NULL '
+              'DEFAULT 0 CHECK(cooked IN (0,1))');
+        }
+      });
+    }
     return result;
   }
 
@@ -58,7 +69,7 @@ class MealPlanStore {
     final db = (await open()).db;
     final byDay = <(String, MealSlot), PlannedMeal>{};
     for (final row in db.select(r"""
-      SELECT m.plan_date, m.slot, m.recipe_id, m.last_known_title,
+      SELECT m.plan_date, m.slot, m.recipe_id, m.last_known_title, m.cooked,
         json_extract(r.payload, '$.title') AS recipe_title
       FROM meal_plan m LEFT JOIN recipes r
         ON m.recipe_id = r.id AND r.deleted_at IS NULL
@@ -71,6 +82,7 @@ class MealPlanStore {
         id: row['recipe_id'] as String,
         title: liveTitle ?? row['last_known_title'] as String,
         available: liveTitle != null,
+        cooked: row['cooked'] == 1,
       );
     }
     final cookbook = <MealChoice>[
@@ -99,10 +111,28 @@ class MealPlanStore {
       SELECT ?, ?, id, json_extract(payload, '$.title')
       FROM recipes WHERE id=? AND deleted_at IS NULL
       ON CONFLICT(plan_date,slot) DO UPDATE
-      SET recipe_id=excluded.recipe_id,last_known_title=excluded.last_known_title
+      SET cooked=CASE WHEN meal_plan.recipe_id=excluded.recipe_id THEN meal_plan.cooked ELSE 0 END,
+          recipe_id=excluded.recipe_id,last_known_title=excluded.last_known_title
     """, [date, slot.name, recipeId]);
     if (db.select('SELECT changes() AS count').single['count'] != 1) {
       throw StateError('Recipe no longer available.');
+    }
+  }
+
+  /// Changes only the expected assignment. A stale dialog cannot mark a
+  /// replacement meal, and deleted recipes cannot be newly marked cooked.
+  Future<void> setCooked(DateTime day, MealSlot slot, String recipeId, bool cooked) async {
+    final db = (await open()).db;
+    final value = cooked ? 1 : 0;
+    db.execute('''
+      UPDATE meal_plan SET cooked=?
+      WHERE plan_date=? AND slot=? AND recipe_id=?
+        AND (?=0 OR EXISTS (
+          SELECT 1 FROM recipes WHERE recipes.id=meal_plan.recipe_id AND deleted_at IS NULL
+        ))
+    ''', [value, _dayKey(day), slot.name, recipeId, value]);
+    if (db.select('SELECT changes() AS count').single['count'] != 1) {
+      throw StateError('Meal no longer available.');
     }
   }
 
