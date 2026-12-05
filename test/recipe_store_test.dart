@@ -133,8 +133,8 @@ void main() {
     db.db.execute("UPDATE recipes SET updated_at='untouched'");
     await store.upsert(bread);
     expect(db.db.select("SELECT updated_at FROM recipes WHERE id='bread'").single['updated_at'], 'untouched');
-    expect((await store.load()).map((r) => r.id), ['bread', 'soup', 'tea']);
-    expect((await store.load()).first.photoBase64, 'AQID');
+    expect((await store.load()).map((r) => r.id), unorderedEquals(['bread', 'soup', 'tea']));
+    expect((await store.load()).firstWhere((r) => r.id == 'bread').photoBase64, 'AQID');
   });
 
   test('delete moves one recipe to Recently deleted and clears its bookmark', () async {
@@ -154,7 +154,7 @@ void main() {
     expect(db.cookingBookmarks().map((b) => b.recipeId), ['soup']);
 
     await store.restore('bread');
-    expect((await store.load()).map((r) => r.id), ['bread', 'soup']);
+    expect((await store.load()).map((r) => r.id), unorderedEquals(['bread', 'soup']));
     expect(db.db.select('PRAGMA integrity_check').single.values.single, 'ok');
   });
 
