@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html;
 
+import 'grocery_store_availability.dart';
 import 'pantry_database.dart';
 import 'pantry_manufacturer_source.dart';
 import 'pantry_printed_label.dart';
@@ -18,10 +19,12 @@ class PantryManufacturerDraft {
     required this.barcode,
     required this.fields,
     this.requiresBarcodeMatch = false,
+    this.storeAvailability,
   });
 
   final String title, size, barcode;
   final bool requiresBarcodeMatch;
+  final GroceryAvailability? storeAvailability;
   final Map<PantryLabelField, String> fields;
 }
 
@@ -88,16 +91,20 @@ class PantryManufacturerImport {
     return Uri.https('www.campbells.com', path.endsWith('/') ? path : '$path/');
   }
 
-  static Future<PantryManufacturerDraft> load(String link, {String? expectedBarcode}) async {
+  static Future<PantryManufacturerDraft> load(String link, {String? expectedBarcode, GroceryLocalStore? store}) async {
     final publicPage = PantryManufacturerSource.productPage(link);
     if (publicPage == null) throw const FormatException('Enter a public HTTPS product page.');
     final uri = supportedPage(link);
     if (uri == null) {
       final fixture = testFetch;
-      final document = fixture != null ? await fixture(publicPage) : await _publicPage(publicPage);
-      final parsed = parsePantryWebProduct(document, expectedBarcode: expectedBarcode);
+      final localStore = store?.hosts.contains(publicPage.host) == true ? store : null;
+      final document = fixture != null ? await fixture(publicPage)
+          : await _publicPage(publicPage, allowedHosts: localStore?.hosts);
+      final parsed = parsePantryWebProduct(
+        document, expectedBarcode: expectedBarcode, store: localStore,
+      );
       return PantryManufacturerDraft(title: parsed.title, size: parsed.size,
-        barcode: parsed.barcode, fields: parsed.fields);
+        barcode: parsed.barcode, fields: parsed.fields, storeAvailability: parsed.storeAvailability);
     }
     final fixture = testFetch;
     final body = fixture != null ? await fixture(uri) : await _download(uri);
@@ -116,7 +123,7 @@ class PantryManufacturerImport {
     return parseSmartLabel(uri, data);
   }
 
-  static Future<String> _publicPage(Uri initial) async {
+  static Future<String> _publicPage(Uri initial, {Set<String>? allowedHosts}) async {
     const timeout = Duration(seconds: 8);
     final client = HttpClient()
       ..connectionTimeout = timeout
@@ -136,6 +143,7 @@ class PantryManufacturerImport {
       var uri = initial;
       for (var redirects = 0; redirects <= 3; redirects++) {
         WebsiteRecipeImport.validateUrl(uri.toString());
+        if (allowedHosts != null && !allowedHosts.contains(uri.host)) break;
         final request = await client.getUrl(uri).timeout(timeout);
         request.followRedirects = false;
         request.headers.set(HttpHeaders.acceptHeader, 'text/html, application/xhtml+xml');

@@ -4,6 +4,7 @@ import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html;
 
 import 'dietary_watch.dart';
+import 'grocery_store_availability.dart';
 import 'pantry_database.dart';
 import 'pantry_printed_label.dart';
 
@@ -12,10 +13,11 @@ typedef PantryWebProduct = ({
   String size,
   String barcode,
   Map<PantryLabelField, String> fields,
+  GroceryAvailability? storeAvailability,
 });
 
 PantryWebProduct parsePantryWebProduct(String document,
-    {String? expectedBarcode}) {
+    {String? expectedBarcode, GroceryLocalStore? store}) {
   final page = html.parse(document);
   final products = <Map<String, dynamic>>[];
   for (final script
@@ -195,7 +197,8 @@ PantryWebProduct parsePantryWebProduct(String document,
     title: title,
     size: _clean(find(['size', 'package size', 'net weight']), limit: 80),
     barcode: code,
-    fields: PantryPrintedLabel.decode(PantryPrintedLabel.encode(fields))
+    fields: PantryPrintedLabel.decode(PantryPrintedLabel.encode(fields)),
+    storeAvailability: store?.readOffers(product['offers']),
   );
 }
 

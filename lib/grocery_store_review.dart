@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'dietary_symbols.dart';
 import 'dietary_watch.dart';
+import 'grocery_store_availability.dart';
 import 'ingredient.dart';
 import 'pantry_manufacturer_dialog.dart';
 import 'pantry_manufacturer_import.dart';
@@ -34,7 +35,8 @@ class _GroceryStoreReviewState extends State<GroceryStoreReview> {
   late final _ingredient =
       TextEditingController(text: Ingredient.parse(widget.ingredient).name);
   final _listing = TextEditingController();
-  final _results = <Uri, PantryManufacturerDraft>{};
+  final _results =
+      <Uri, ({PantryManufacturerDraft product, GroceryLocalStore? store})>{};
   var _area = '', _store = '';
   var _busy = false, _showFlagged = false;
   String? _error;
@@ -54,10 +56,12 @@ class _GroceryStoreReviewState extends State<GroceryStoreReview> {
       _error = null;
     });
     try {
-      final product = await PantryManufacturerImport.load(page.toString());
+      final store = GroceryLocalStore.forListing(page, _area);
+      final product =
+          await PantryManufacturerImport.load(page.toString(), store: store);
       if (!mounted) return;
       setState(() {
-        _results[page] = product;
+        _results[page] = (product: product, store: store);
         _listing.clear();
       });
     } catch (_) {
@@ -87,7 +91,12 @@ class _GroceryStoreReviewState extends State<GroceryStoreReview> {
     ].where(_warns).toList();
     final reviewed = [
       for (final entry in _results.entries)
-        (page: entry.key, product: entry.value, checks: _checks(entry.value)),
+        (
+          page: entry.key,
+          product: entry.value.product,
+          store: entry.value.store,
+          checks: _checks(entry.value.product)
+        ),
     ];
     final flagged = reviewed.where((item) => item.checks.any(_warns)).length;
     return Scaffold(
@@ -136,28 +145,24 @@ class _GroceryStoreReviewState extends State<GroceryStoreReview> {
             icon: const Icon(Icons.storefront_outlined),
             label: const Text('Search nearby stores'),
           ),
-          if (RegExp(r'^13045(?:-\d{4})?$').hasMatch(_area))
+          if (GroceryLocalStore.matchesCortland(_area)) ...[
+            const Text(
+                'On the retailer site, set your address, switch to Pickup, '
+                'and select the Cortland store. Then open the product to see pickup availability.'),
             Wrap(
               spacing: 8,
               children: [
-                for (final (name, url) in const [
-                  (
-                    'Walmart Cortland',
-                    'https://www.walmart.com/store/1781-cortland-ny'
-                  ),
-                  (
-                    'Price Chopper Cortland',
-                    'https://www.pricechopper.com/stores/ny/cortland/price-chopper-178.html'
-                  ),
-                ])
+                for (final store in GroceryLocalStore.values)
                   TextButton.icon(
                     onPressed: () => PantryManufacturerLinks.openOrShow(
-                        context, Uri.parse(url)),
+                        context, Uri.parse(store.pickupUrl),
+                        useBrowserSession: true),
                     icon: const Icon(Icons.open_in_new),
-                    label: Text(name),
+                    label: Text('Pickup at ${store.label}'),
                   ),
               ],
             ),
+          ],
           const SizedBox(height: 16),
           TextField(
             controller: _listing,
@@ -166,7 +171,7 @@ class _GroceryStoreReviewState extends State<GroceryStoreReview> {
             decoration: const InputDecoration(
               labelText: 'Exact store product page URL',
               helperText:
-                  'Paste a product listing to check its published label.',
+                  'Paste a product listing to check its label and store availability.',
               helperMaxLines: 2,
             ),
           ),
@@ -179,6 +184,17 @@ class _GroceryStoreReviewState extends State<GroceryStoreReview> {
             child: Text(_busy ? 'Checking listing…' : 'Check listing'),
           ),
           if (_error case final error?) Text(error),
+          if (PantryManufacturerSource.productPage(_listing.text)
+              case final page?)
+            if (GroceryLocalStore.forListing(page, _area) != null ||
+                _error != null)
+              TextButton.icon(
+                onPressed: () => PantryManufacturerLinks.openOrShow(
+                    context, page,
+                    useBrowserSession: true),
+                icon: const Icon(Icons.open_in_new),
+                label: const Text('Check pickup on retailer site'),
+              ),
           if (_results.length >= 20)
             const Text('This comparison has 20 listings.'),
           if (reviewed.isNotEmpty) ...[
@@ -211,6 +227,16 @@ class _GroceryStoreReviewState extends State<GroceryStoreReview> {
                         if (item.product.barcode.isNotEmpty)
                           'UPC ${item.product.barcode}',
                       ].join(' · ')),
+                      if (item.store case final store?)
+                        Text(
+                            '${store.label} · ${switch (item.product.storeAvailability) {
+                          GroceryAvailability.inStock => 'Page shows in stock',
+                          GroceryAvailability.outOfStock =>
+                            'Page shows out of stock',
+                          GroceryAvailability.limited =>
+                            'Page shows limited availability',
+                          null => 'Branch availability not shown',
+                        }}'),
                       if (item.checks.isNotEmpty)
                         DietaryBadges(checks: item.checks),
                       if (item.product.fields[PantryLabelField.claims]
@@ -219,9 +245,10 @@ class _GroceryStoreReviewState extends State<GroceryStoreReview> {
                     ],
                   ),
                   trailing: IconButton(
-                    tooltip: 'Open listing',
-                    onPressed: () =>
-                        PantryManufacturerLinks.openOrShow(context, item.page),
+                    tooltip: 'Check pickup on retailer site',
+                    onPressed: () => PantryManufacturerLinks.openOrShow(
+                        context, item.page,
+                        useBrowserSession: true),
                     icon: const Icon(Icons.open_in_new),
                   ),
                 )),

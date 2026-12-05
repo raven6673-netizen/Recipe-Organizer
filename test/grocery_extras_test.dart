@@ -8,6 +8,9 @@ import 'package:recipe_organizer/pantry_printed_label.dart';
 import 'package:recipe_organizer/recipe_database.dart';
 import 'package:recipe_organizer/dietary_watch.dart';
 import 'package:recipe_organizer/grocery_store_review.dart';
+import 'package:recipe_organizer/pantry_web_product.dart';
+import 'package:recipe_organizer/grocery_store_availability.dart';
+import 'package:recipe_organizer/pantry_manufacturer_dialog.dart';
 import 'package:recipe_organizer/pantry_manufacturer_import.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -142,6 +145,67 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Flagged sauce'), findsOneWidget);
     expect(find.text('Dairy / milk: warning flagged'), findsOneWidget);
+  });
+  test('stock is tied to the exact product, store, and postal code', () {
+    const urls = [
+      'https://www.walmart.com/store/1781-cortland-ny',
+      'https://www.walmart.com/store/5240-ithaca-ny',
+    ];
+    const walmart = GroceryLocalStore.walmart;
+    GroceryAvailability? stock(String offers) => parsePantryWebProduct(
+      """
+<script type="application/ld+json">{
+"@type":"Product","name":"Example sauce","offers":[$offers]
+}</script>
+""",
+      store: walmart,
+    ).storeAvailability;
+    String offer(String status, [String? branch]) =>
+      '{"@type":"Offer","availability":"https://schema.org/$status"'
+      '${branch == null ? '' : ',"availableAtOrFrom":{"url":"$branch"}'}}';
+
+    expect(GroceryLocalStore.forListing(Uri.parse('https://walmart.com/ip/123'), '13045'), walmart);
+    expect(GroceryLocalStore.forListing(Uri.parse('https://walmart.com/ip/123'), '14850'), isNull);
+    expect(stock(offer('InStock')), isNull);
+    expect(stock(offer('InStock', urls[1])), isNull);
+    expect(stock(offer('InStock', urls[0])), GroceryAvailability.inStock);
+    expect(stock('${offer('InStock', urls[1])},${offer('OutOfStock', urls[0])}'),
+      GroceryAvailability.outOfStock);
+    expect(stock('${offer('InStock', urls[0])},${offer('OutOfStock', urls[0])}'), isNull);
+  });
+  testWidgets('Cortland pickup opens the retailer and the exact listing', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(650, 1150);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final opened = <Uri>[];
+    PantryManufacturerLinks.testOpen = (url) async {
+      opened.add(url);
+      return true;
+    };
+    addTearDown(() => PantryManufacturerLinks.testOpen = null);
+    await tester.pumpWidget(const MaterialApp(home: GroceryStoreReview(
+      ingredient: '2 cups sauce',
+      watches: {},
+    )));
+    await tester.enterText(find.widgetWithText(TextField, 'ZIP or postal code'), '13045');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pickup at Price Chopper Cortland'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pickup at Walmart Cortland'));
+    await tester.pumpAndSettle();
+    const listing = 'https://www.walmart.com/ip/12345';
+    await tester.enterText(find.widgetWithText(TextField, 'Exact store product page URL'), listing);
+    await tester.pumpAndSettle();
+    final checkPickup = find.text('Check pickup on retailer site');
+    await tester.ensureVisible(checkPickup);
+    await tester.tap(checkPickup);
+    await tester.pumpAndSettle();
+    expect(opened.map((url) => url.toString()), [
+      'https://shop.pricechopper.com/store/price-chopper-ny/pages/flyers',
+      'https://www.walmart.com/',
+      listing,
+    ]);
   });
 
 }

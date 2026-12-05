@@ -8,19 +8,21 @@ import 'pantry_manufacturer_source.dart';
 class PantryManufacturerLinks {
   static Future<bool> Function(Uri)? testOpen;
 
-  static Future<bool> open(Uri uri) async {
+  static Future<bool> open(Uri uri, {bool useBrowserSession = false}) async {
     try {
       final mock = testOpen;
       return mock == null
-          ? await launchUrl(uri, mode: LaunchMode.externalApplication)
+          ? await launchUrl(uri, mode: useBrowserSession
+              ? LaunchMode.inAppBrowserView : LaunchMode.externalApplication)
           : await mock(uri);
     } catch (_) {
       return false;
     }
   }
 
-  static Future<void> openOrShow(BuildContext context, Uri uri) async {
-    final opened = await open(uri);
+  static Future<void> openOrShow(BuildContext context, Uri uri,
+      {bool useBrowserSession = false}) async {
+    final opened = await open(uri, useBrowserSession: useBrowserSession);
     if (opened || !context.mounted) return;
     await showDialog<void>(
       context: context,
