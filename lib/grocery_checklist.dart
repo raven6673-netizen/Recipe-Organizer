@@ -5,6 +5,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'meal_plan.dart';
 import 'pantry_database.dart';
+import 'pantry_recipe_match.dart';
 
 typedef GroceryLine = ({
   String key,
@@ -24,7 +25,8 @@ typedef GroceryWeek = ({
 });
 
 /// Plain text for pasting: no recipe names, household details, or checkmarks.
-String remainingGroceryText(GroceryWeek week) {
+/// Lines in [skip] (found in the pantry) are left out.
+String remainingGroceryText(GroceryWeek week, {Set<String> skip = const {}}) {
   final controls = RegExp(r'[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]+');
   final spaces = RegExp(r'\s+');
   String oneLine(String text) => text.replaceAll(controls, ' ').replaceAll(spaces, ' ').trim();
@@ -32,7 +34,7 @@ String remainingGroceryText(GroceryWeek week) {
     for (final item in week.extras)
       if (!item.checked) oneLine(item.text),
     for (final item in week.lines)
-      if (!item.checked && oneLine(item.text).isNotEmpty)
+      if (!item.checked && !skip.contains(item.key) && oneLine(item.text).isNotEmpty)
         '${oneLine(item.text)}${item.uses > 1 ? ' (${item.uses} uses)' : ''}',
   ];
   return items.where((item) => item.isNotEmpty).map((item) => '• $item').join('\n');
@@ -186,6 +188,16 @@ class GroceryChecklistStore {
     return _insertExtras(db, _key(mealWeekStart(date)), 'manual', [
       (key: label.toLowerCase(), label: label),
     ]) == 1;
+  }
+
+  /// Planned lines whose food is in stock in the pantry: line key to the
+  /// pantry product's name. Amounts are not compared; the page says so.
+  Future<Map<String, String>> pantryMatches(Iterable<GroceryLine> lines, DateTime today) async {
+    final matcher = PantryRecipeMatcher((await _pantry()).load(), today);
+    return {
+      for (final line in lines)
+        if (matcher.pantryNameFor(line.text) case final product?) line.key: product,
+    };
   }
 
   Future<List<GroceryRestock>> restockChoices() async => <GroceryRestock>[

@@ -17,10 +17,22 @@ class PantryRecipeMatcher {
       final stock = _stock.putIfAbsent(name, () => {});
       stock.update(unit.group, (value) => value + item.quantity * unit.factor,
           ifAbsent: () => item.quantity * unit.factor);
+      _display.putIfAbsent(name, () => item.name.trim());
       final words = productWords(item.name, brand: item.brand);
       final head = headWord(words);
       if (head != null) _products.putIfAbsent(name, () => (words: words.toSet(), head: head));
     }
+  }
+
+  final _display = <String, String>{};
+
+  /// The in-stock pantry product a recipe line refers to, as the pantry
+  /// names it, or null. Water and other staples are not pantry products.
+  String? pantryNameFor(String line) {
+    final ingredient = Ingredient.parse(line);
+    var name = _name(ingredient.name);
+    if (!_stock.containsKey(name)) name = _closest(ingredient.name) ?? name;
+    return _stock.containsKey(name) ? _display[name] : null;
   }
 
   /// Pantry names keyed like [_stock], with their words for looser matching.
