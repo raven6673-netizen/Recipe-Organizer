@@ -18,6 +18,7 @@ import 'recipe_cook_estimate.dart';
 import 'recipe_cook_page.dart';
 import 'ingredient.dart';
 import 'pantry_database.dart';
+import 'pantry_cooked_update.dart';
 import 'pantry_recipe_match.dart';
 import 'recipe_pdf.dart';
 import 'recipe_lookup.dart';
@@ -213,6 +214,7 @@ class _CookbookState extends State<Cookbook> {
   Future<void> _openCard(Recipe recipe) async {
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => RecipeCardPage(recipe: recipe, save: _saveRecipe,
+          openPantry: () => PantryStore.open(householdId: widget.householdId),
           cookingDatabase: store.database),
     ));
   }
@@ -423,10 +425,12 @@ Iterable<DietaryCheck> _recipeChecks(Set<DietaryWatch> watches, Recipe recipe) =
 
 /// A read-only card for cooking. Editing is a separate, explicit action.
 class RecipeCardPage extends StatefulWidget {
-  const RecipeCardPage({super.key, required this.recipe, this.save, this.cookingDatabase});
+  const RecipeCardPage({super.key, required this.recipe, this.save, this.cookingDatabase, this.openPantry});
   final Recipe recipe;
   final Future<bool> Function(Recipe)? save;
   final Future<RecipeDatabase> Function()? cookingDatabase;
+  /// When given, finishing cooking offers to lower used pantry items.
+  final Future<PantryDatabase> Function()? openPantry;
 
   @override
   State<RecipeCardPage> createState() => _RecipeCardPageState();
@@ -471,14 +475,15 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
       }
     }
     setState(() => _cookingOpen = true);
+    var finished = false;
     try {
-      await Navigator.of(context).push<void>(MaterialPageRoute(
+      finished = await Navigator.of(context).push<bool>(MaterialPageRoute(
         builder: (_) => RecipeCookPage(
           title: recipe.title, steps: recipe.steps, ingredients: recipe.ingredients,
           initialStep: step ?? 0,
           saveStep: widget.cookingDatabase == null ? null : saveStep,
         ),
-      ));
+      )) == true;
     } finally {
       if (mounted) {
         setState(() {
@@ -486,6 +491,11 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
           _progress = _loadProgress(_recipe);
         });
       }
+    }
+    // After the card is usable again, so a slow pantry never holds it up.
+    final openPantry = widget.openPantry;
+    if (finished && openPantry != null && mounted) {
+      await offerPantryUpdate(context, ingredients: recipe.ingredients, openPantry: openPantry);
     }
   }
 

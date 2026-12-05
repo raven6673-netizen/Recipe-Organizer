@@ -184,6 +184,15 @@ class PantryDatabase {
 
   final Database database;
 
+  /// Lowers one item's count by [by], never below zero. Only the quantity
+  /// changes. Returns false if the item is gone or already at zero.
+  bool useSome(int id, {double by = 1}) {
+    if (!by.isFinite || by <= 0) throw ArgumentError.value(by, 'by');
+    database.execute(
+        'UPDATE pantry_items SET quantity = MAX(quantity - ?, 0) WHERE id = ? AND quantity > 0', [by, id]);
+    return database.updatedRows > 0;
+  }
+
   void put(PantryItem item) {
     final name = item.name.trim();
     final unit = item.unit.trim();

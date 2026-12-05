@@ -99,7 +99,7 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
     if (_confirmingExit) return;
     if (!_inProgress(_timer.reading)) {
       if (finished) _saveStep(null);
-      Navigator.pop(context);
+      Navigator.pop(context, finished);
       return;
     }
     _confirmingExit = true;
@@ -126,7 +126,7 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
     _timer.clear();
     _publishTimer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Navigator.of(context).maybePop();
+      if (mounted) Navigator.of(context).maybePop(finished);
     });
   }
 
@@ -251,7 +251,7 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
     final last = _step + 1 == _steps.length;
     return ValueListenableBuilder<CookingTimerReading>(
       valueListenable: _reading,
-      builder: (context, reading, child) => PopScope<void>(
+      builder: (context, reading, child) => PopScope<bool>(
         canPop: !_inProgress(reading),
         onPopInvokedWithResult: (popped, _) {
           if (!popped && _inProgress(reading)) _leaveCooking();

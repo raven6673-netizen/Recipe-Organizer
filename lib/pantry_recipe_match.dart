@@ -29,11 +29,20 @@ class PantryRecipeMatcher {
   /// The in-stock pantry product a recipe line refers to, as the pantry
   /// names it, or null. Water and other staples are not pantry products.
   String? pantryNameFor(String line) {
+    final key = pantryKeyFor(line);
+    return key == null ? null : _display[key];
+  }
+
+  /// The [nameKey] of the in-stock pantry product a recipe line refers to.
+  String? pantryKeyFor(String line) {
     final ingredient = Ingredient.parse(line);
     var name = _name(ingredient.name);
     if (!_stock.containsKey(name)) name = _closest(ingredient.name) ?? name;
-    return _stock.containsKey(name) ? _display[name] : null;
+    return _stock.containsKey(name) ? name : null;
   }
+
+  /// How a pantry product name is keyed: lowercased, singular, no notes.
+  static String nameKey(String productName) => _name(productName);
 
   /// Pantry names keyed like [_stock], with their words for looser matching.
   final _products = <String, ({Set<String> words, String head})>{};
