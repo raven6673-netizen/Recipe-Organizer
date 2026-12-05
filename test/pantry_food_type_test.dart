@@ -12,10 +12,14 @@ import 'package:sqlite3/sqlite3.dart';
 // Brands seen across the owner's real pantry, including ones that are food words.
 const brands = {'McCormick', 'Great Value', 'Boss Sauce', 'Taco Bell', 'Spice Supreme', 'Clover Valley', 'Old Bay', 'Goya'};
 
-String? typeOf(String name, {String brand = '', String category = '', String ingredients = ''}) =>
+String? typeOf(String name, {String brand = '', String category = '', String ingredients = '',
+        String location = '', String nutrition = ''}) =>
     PantryFoodTypes.of(PantryItem(
-      name: name, quantity: 1, brand: brand, category: category,
-      printedLabel: {if (ingredients.isNotEmpty) PantryLabelField.ingredients: ingredients},
+      name: name, quantity: 1, brand: brand, category: category, location: location,
+      printedLabel: {
+        if (ingredients.isNotEmpty) PantryLabelField.ingredients: ingredients,
+        if (nutrition.isNotEmpty) PantryLabelField.nutrition: nutrition,
+      },
     ), knownBrands: brands)?.type;
 
 void main() {
@@ -36,19 +40,46 @@ void main() {
     expect(typeOf('Taco Seasoning Mix Original'), 'taco seasoning mix', reason: 'not every "taco" is Taco Bell');
     expect(typeOf('Taco Bell Mild Taco Sauce 7.5oz', brand: 'Taco Bell'), 'mild taco sauce');
     expect(typeOf('Pumpkin pie spice'), 'pumpkin pie spice');
-    expect(typeOf('hidden valley mashed potatoes'), 'hidden valley mashed potatoes');
+    expect(typeOf('hidden valley mashed potatoes'), 'mashed potatoes');
     expect(typeOf('Old Bay Seasoning Less Sodium', brand: 'Old Bay'), 'old bay seasoning');
     expect(typeOf('Goya, adobo all purpose seasoning', brand: 'Goya'), 'adobo seasoning');
   });
 
   test('handles free-from phrases, accents, long names and branded blends', () {
     expect(typeOf('Sugar Free Teriyaki Marinade'), 'teriyaki marinade');
-    expect(typeOf('Sazón Con Culantro Y Achiote', category: 'Spices & seasonings'),
-        'sazón con culantro y achiote seasoning');
+    expect(typeOf('Sazón Con Culantro Y Achiote', category: 'Spices & seasonings'), 'sazón seasoning');
     expect(typeOf('CHEDDAR BROCCOLI Spiral Pasta with Broccoli in a Cheesy Cheddar Sauce'),
         'cheddar broccoli spiral pasta');
     expect(typeOf('Birria Bomb', category: 'Seasonings'), 'birria seasoning');
-    expect(typeOf("LIL' HOT", ingredients: 'Granulated Garlic, Minced Onion, Onion Powder, Paprika, Salt'), 'seasoning');
+  });
+
+  test('fixes the ones that first came out wrong in the owner pantry', () {
+    // Nicknames go; shelf, serving size, category and label say what it is.
+    expect(typeOf('Champion chicken', location: 'Spice Racks'), 'chicken seasoning');
+    expect(typeOf('CARNE ASADA', nutrition: 'Nutrition Facts 22 servings per container Serving size 1/4 tsp (1g)'),
+        'carne asada seasoning');
+    expect(typeOf('Gourmet aftersauce hot', brand: 'Boss Sauce', category: 'Sauces'), 'hot sauce');
+    expect(typeOf('Magma Hot sauce'), 'hot sauce');
+    expect(typeOf("LIL' HOT", ingredients: 'Granulated Garlic, Minced Onion, Onion Powder, Paprika, Salt'), 'hot seasoning');
+    expect(typeOf('SPICY CHILI CRISP', ingredients: 'Soybean Oil, Chili, Onion'), 'spicy chili crisp');
+    expect(typeOf('MEAT TENDERIZER', ingredients: 'SALT, ONION, DEXTROSE, SPICES, GARLIC'), 'meat tenderizer');
+    expect(typeOf('Summit Oriental Mascot Cooking Wine 20 oz', brand: 'Oriental Mascot', ingredients: 'WATER. RICE, SALT.'),
+        'rice cooking wine');
+    expect(typeOf('Sherry cooking wine', ingredients: 'WINE, WATER, SALT'), 'sherry cooking wine');
+    expect(typeOf('Pokemon shaped pasta with chicken in chicken broth',
+        ingredients: 'Chicken stock, enriched pasta (semolina), chicken meat, salt'), 'chicken pasta soup');
+    expect(typeOf('Orville redenbacher pour over movie theater butter popcorn', brand: "Orville Redenbacher's"),
+        'butter popcorn');
+    expect(typeOf('Panda Brand Oyster Flavoured Sauce', brand: 'Lee Kum Kee'), 'oyster sauce');
+    expect(typeOf('Great Value Kosher Minced Onion, 2.35 oz', brand: 'Great Value'), 'minced onion');
+    expect(typeOf('Coarse Kosher Salt'), 'kosher salt', reason: 'kosher still names a salt');
+    expect(typeOf('Plain Gluten Free Crumbs'), 'bread crumbs');
+    expect(typeOf('Steel dust Hot honey Mix'), 'hot honey mix');
+    expect(typeOf('Buttery Homestyle Mashed Potatoes'), 'mashed potatoes');
+    expect(typeOf('Sazón Con Culantro Y Achiote (With Coriander & Annatto)', category: 'Spices & seasonings'),
+        'sazón seasoning');
+    // Without those clues a nickname is kept rather than guessed.
+    expect(typeOf('Champion chicken'), 'champion chicken');
   });
 
   test('a label with one food the name does not mention wins', () {

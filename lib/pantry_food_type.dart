@@ -30,6 +30,7 @@ class PantryFoodTypes {
     'paprika', 'cumin', 'coriander', 'oregano', 'basil', 'parsley', 'cinnamon', 'cloves',
     'clove', 'chives', 'marjoram', 'mustard', 'polenta', 'tuna', 'bacon', 'onions', 'onion',
     'tomatoes', 'tomato', 'garlic', 'dessert', 'gelatin', 'nonpareils', 'smoke',
+    'crisp', 'tenderizer', 'popcorn', 'soup',
   };
 
   /// Minor additives a single-ingredient label still lists.
@@ -46,8 +47,10 @@ class PantryFoodTypes {
     final saved = item.foodType.trim();
     if (saved.isNotEmpty) return (type: saved, source: PantryFoodTypeSource.household);
 
-    final fromName = nameType(item.name, brand: item.brand, knownBrands: knownBrands);
-    final single = singleIngredient(item.displayedLabel(PantryLabelField.ingredients)?.text ?? '');
+    final ingredients = item.displayedLabel(PantryLabelField.ingredients)?.text ?? '';
+    final named = nameType(item.name, brand: item.brand, knownBrands: knownBrands);
+    final fromName = named == null ? null : refine(named, ingredients: ingredients);
+    final single = singleIngredient(ingredients);
     if (single != null && (fromName == null || !_words(fromName).any(_words(single).contains))) {
       // The label names one food the product name does not mention.
       return (type: single, source: PantryFoodTypeSource.label);
@@ -59,17 +62,61 @@ class PantryFoodTypes {
     if (fromName != null && _words(fromName).any(_kinds.contains)) {
       return (type: fromName, source: PantryFoodTypeSource.name);
     }
-    final kind = _categoryKind(item.category) ??
-        _ingredientKind(item.displayedLabel(PantryLabelField.ingredients)?.text ?? '');
+    final kind = _categoryKind(item.category) ?? _ingredientKind(ingredients) ?? _shelfKind(item);
     if (kind != null) {
-      final base = fromName == null ? '' : _words(fromName).where((word) => !_brandish.contains(word)).join(' ');
-      return (type: base.isEmpty ? kind : '$base $kind', source: PantryFoodTypeSource.category);
+      final base = fromName ?? '';
+      return (type: base.isEmpty ? kind : refine('$base $kind', ingredients: ingredients),
+          source: PantryFoodTypeSource.category);
     }
     return fromName == null ? null : (type: fromName, source: PantryFoodTypeSource.name);
   }
 
-  /// Words in branded product names that are names, not food.
-  static const _brandish = {'bomb', 'bombs', 'hot', 'lil', 'champion', 'magma', 'aftersauce', 'steel', 'dust'};
+  /// Product-line nicknames: names, not food ("Birria Bomb", "Magma Hot sauce").
+  static const _brandish = {
+    'bomb', 'bombs', 'lil', 'champion', 'magma', 'aftersauce', 'steel', 'dust', 'panda',
+    'summit', 'pokemon', 'shaped', 'pour', 'over', 'movie', 'theater',
+  };
+
+  /// Turns a cleaned-up name into what a recipe would call it.
+  static String refine(String type, {String ingredients = ''}) {
+    var words = _words(type);
+    // Drop a nickname only when what is left still says what kind of
+    // product it is: "Champion chicken" alone must not become "chicken".
+    final food = words.where((word) => !_brandish.contains(word)).toList();
+    if (food.any(_kinds.contains)) words = food;
+    // "Kosher" certifies most products; it names a kind only of salt.
+    words = [
+      for (var i = 0; i < words.length; i++)
+        if (words[i] != 'kosher' || (i + 1 < words.length && words[i + 1] == 'salt')) words[i],
+    ];
+    if (words.contains('mashed') && words.contains('potatoes')) return 'mashed potatoes';
+    if (words.isNotEmpty && words.last == 'popcorn') {
+      return words.length > 1 && {'butter', 'kettle', 'caramel', 'cheddar'}.contains(words[words.length - 2])
+          ? '${words[words.length - 2]} popcorn' : 'popcorn';
+    }
+    if (words.length == 1 && words.single == 'crumbs') return 'bread crumbs';
+    final lower = ingredients.toLowerCase();
+    var result = words.join(' ');
+    if (result.endsWith('cooking wine') && !words.contains('rice') && RegExp(r'\brice\b').hasMatch(lower) &&
+        !words.contains('sherry')) {
+      result = 'rice cooking wine';
+    }
+    // Pasta packed in stock is a soup: "Chicken stock, enriched pasta, ...".
+    final first = lower.split(RegExp(r'[,(]')).first.trim();
+    if ((words.contains('pasta') || words.contains('noodles')) && !words.contains('soup') &&
+        RegExp(r'\b(?:stock|broth)\b').hasMatch(first)) {
+      final meat = first.split(RegExp(r'\s+')).first;
+      result = '${meat == 'stock' || meat == 'broth' ? '' : '$meat '}$result soup';
+    }
+    return result;
+  }
+
+  /// A spice-shelf item, or one served by the quarter teaspoon, is a seasoning.
+  static String? _shelfKind(PantryItem item) {
+    if (item.location.toLowerCase().contains('spice')) return 'seasoning';
+    final nutrition = item.displayedLabel(PantryLabelField.nutrition)?.text.toLowerCase() ?? '';
+    return RegExp(r'serving size:?\s*(?:1/4|1/2|1/8|¼|½)\s*tsp').hasMatch(nutrition) ? 'seasoning' : null;
+  }
 
   /// Words that name a general kind of product, not a particular food.
   static const _generic = {'seasoning', 'sauce', 'mix', 'blend', 'rub', 'spice'};
@@ -80,7 +127,7 @@ class PantryFoodTypes {
   static String? nameType(String name, {String brand = '', Set<String> knownBrands = const {}}) {
     var text = ' ${_words(name.replaceAll(RegExp(r'\([^)]*\)'), ' ')).join(' ')} ';
     text = text.replaceAll(RegExp(r' (?:sugar|salt|fat|gluten|dairy) free '), ' ');
-    final cut = RegExp(r' (?:with|in) ').firstMatch(text.trim().isEmpty ? '' : text.substring(1));
+    final cut = RegExp(r' (?:with|in|con) ').firstMatch(text.trim().isEmpty ? '' : text.substring(1));
     if (cut != null && cut.start > 0) text = ' ${text.substring(1, cut.start + 1)} ';
     final phrases = {
       for (final value in [brand, ...knownBrands])
