@@ -143,6 +143,8 @@ class RecipeStore {
   }
   Future<List<Recipe>> load({bool deleted = false}) async => (await database()).load(deleted: deleted).map(Recipe.fromJson).toList();
   Future<void> save(List<Recipe> recipes) async => (await database()).save(recipes.map((r) => r.toJson()).toList());
+  Future<void> upsert(Recipe recipe) async => (await database()).upsert(recipe.toJson());
+  Future<void> delete(String id) async => (await database()).delete(id);
   Future<void> restore(String id) async => (await database()).restore(id);
 }
 
@@ -171,12 +173,13 @@ class _CookbookState extends State<Cookbook> {
       if (mounted) setState(() { loading = false; failed = true; });
     }
   }
-  Future<bool> persist(List<Recipe> next) async {
+  /// Writes only the changed recipe, then updates the in-memory list.
+  Future<bool> _persist(Future<void> Function() write, List<Recipe> Function() next) async {
     if (busy || failed) return false;
     setState(() => busy = true);
     try {
-      await store.save(next);
-      if (mounted) setState(() => recipes = next);
+      await write();
+      if (mounted) setState(() => recipes = next());
       return true;
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to save recipes. Please retry.')));
@@ -190,13 +193,13 @@ class _CookbookState extends State<Cookbook> {
     if (!mounted || result == null) return;
     await _saveRecipe(result);
   }
-  Future<bool> _saveRecipe(Recipe updated) {
+  Future<bool> _saveRecipe(Recipe updated) => _persist(() => store.upsert(updated), () {
     final exists = recipes.any((recipe) => recipe.id == updated.id);
-    return persist([
+    return [
       for (final recipe in recipes) recipe.id == updated.id ? updated : recipe,
       if (!exists) updated,
-    ]);
-  }
+    ];
+  });
   Future<void> _openCard(Recipe recipe) async {
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => RecipeCardPage(recipe: recipe, save: _saveRecipe,
@@ -222,7 +225,9 @@ class _CookbookState extends State<Cookbook> {
   }
   Future<void> remove(Recipe recipe) async {
     final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(title: const Text('Delete recipe?'), content: Text('Remove ${recipe.title} from this cookbook?'), actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete'))]));
-    if (mounted && confirmed == true) await persist(recipes.where((r) => r.id != recipe.id).toList());
+    if (mounted && confirmed == true) {
+      await _persist(() => store.delete(recipe.id), () => recipes.where((r) => r.id != recipe.id).toList());
+    }
   }
   @override
   Widget build(BuildContext context) {
@@ -252,7 +257,7 @@ class _CookbookState extends State<Cookbook> {
           ListTile(
         title: Text(r.title), subtitle: Text('${r.ingredients.length} ingredients · ${r.steps.length} steps'),
         onTap: busy ? null : () => _openCard(r),
-        trailing: Row(mainAxisSize: MainAxisSize.min, children: [IconButton(tooltip: 'Scale recipe', onPressed: busy ? null : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecipeScale(recipe: r))), icon: const Icon(Icons.calculate_outlined)), IconButton(tooltip: 'Delete recipe', onPressed: busy ? null : () => remove(r), icon: const Icon(Icons.delete_outline)), IconButton(tooltip: 'Toggle favorite', onPressed: busy ? null : () => persist([for (final item in recipes) item.id == r.id ? item.toggleFavorite() : item]), icon: Icon(r.favorite ? Icons.favorite : Icons.favorite_border))]),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [IconButton(tooltip: 'Scale recipe', onPressed: busy ? null : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecipeScale(recipe: r))), icon: const Icon(Icons.calculate_outlined)), IconButton(tooltip: 'Delete recipe', onPressed: busy ? null : () => remove(r), icon: const Icon(Icons.delete_outline)), IconButton(tooltip: 'Toggle favorite', onPressed: busy ? null : () => _saveRecipe(r.toggleFavorite()), icon: Icon(r.favorite ? Icons.favorite : Icons.favorite_border))]),
           ),
           if (watches.isNotEmpty)
             Padding(
