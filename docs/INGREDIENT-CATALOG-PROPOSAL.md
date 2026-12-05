@@ -152,6 +152,40 @@ ingredients: names, aliases, units, generic allergens and nutrients per
 updates only seed rows the household hasn't edited, and never touches
 `confirmed` aliases or `verified_at` facts.
 
+## Checked against real household data (Dec 4, 2026 device backup)
+
+The owner's phone backup (0.5.0-dev.14, 2 recipes, 102 pantry items) was
+opened read-only. Only counts and generic examples are recorded here.
+
+- **Both databases are at `user_version` 0** and match today's schema, so
+  "version 1 = today" upgrades them with no data change.
+- **Today's matcher finds 1 of 18 recipe lines** in the pantry. Lines such as
+  olive oil, kosher salt, oregano, black pepper, basil and chicken broth show
+  as missing because pantry names are longer product titles ("Extra Light
+  Olive Oil", "<brand> Paprika, 2.5 oz").
+- **Every pantry item has an empty unit**: quantity counts packages (90 of
+  102 are 1). 67 items have a package size as text ("2.5 oz",
+  "3 oz (85 g)", "15 fl oz"). So the pantry migration also adds
+  `package_amount REAL` and `package_unit TEXT`, filled by parsing
+  `package_size`, and stock = quantity × package size. Where no size is known,
+  the item counts as "on hand", never as an amount.
+- **Small amounts from a jar** (½ tsp of a spice from a 2.5 oz jar) should not
+  be deducted by default; "I cooked this" offers them as "still have it?"
+  instead of subtracting.
+- **Names carry brand and size text.** `brand` is filled on 93 of 102
+  items, so normalization strips the brand and any trailing size before
+  building `alias_key`.
+- **Duplicates collapse naturally**: two items with the same name, and
+  "Cajun Seasoning" vs "Cajun seasoning", link to one catalog id while
+  staying separate pantry items.
+- **Recipe-line parsing gaps** the catalog units must cover: "3 garlic
+  cloves" (clove is not a unit yet), "2 heaping tablespoons", "1 8-12 oz.
+  bundle", and doubled parentheses from website import.
+- **Similar names must not auto-link**: "garlic cloves" ≠ "Garlic Powder",
+  "onion powder" ≠ "Minced Onion". This is why a person confirms new aliases.
+- **51 of 102 items have web data awaiting review**, so decision 3 below
+  affects half of this pantry.
+
 ## What it unlocks (later steps, after approval)
 
 1. Pantry match and grocery list compare catalog ids and convert units through
