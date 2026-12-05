@@ -17,8 +17,35 @@ class PantryRecipeMatcher {
       final stock = _stock.putIfAbsent(name, () => {});
       stock.update(unit.group, (value) => value + item.quantity * unit.factor,
           ifAbsent: () => item.quantity * unit.factor);
+      final words = productWords(item.name, brand: item.brand);
+      final head = headWord(words);
+      if (head != null) _products.putIfAbsent(name, () => (words: words.toSet(), head: head));
     }
   }
+
+  /// Pantry names keyed like [_stock], with their words for looser matching.
+  final _products = <String, ({Set<String> words, String head})>{};
+
+  /// Ingredients nobody keeps in a pantry list.
+  static const _staples = {'water', 'ice water', 'hot water', 'cold water', 'warm water'};
+
+  /// Words that describe preparation or size, not which food it is.
+  static const _descriptors = {
+    'fresh', 'freshly', 'ground', 'dried', 'dry', 'chopped', 'minced', 'diced', 'sliced',
+    'thinly', 'finely', 'roughly', 'coarsely', 'julienned', 'grated', 'shredded', 'crushed',
+    'softened', 'melted', 'divided', 'large', 'small', 'medium', 'heaping', 'level', 'packed',
+    'low', 'sodium', 'reduced', 'unsalted', 'salted', 'boneless', 'skinless', 'about',
+    'optional', 'plus', 'more', 'for', 'to', 'taste', 'serving', 'garnish', 'very', 'fine',
+    'room', 'temperature', 'cold', 'warm', 'hot', 'whole', 'raw', 'cooked', 'peeled',
+    'tablespoon', 'teaspoon', 'cup', 'tbsp', 'tsp', 'ounce', 'oz', 'pound', 'lb', 'gram', 'g',
+    'a', 'an', 'the', 'of', 'and', 'i', 'like',
+  };
+
+  /// Words on a product label that do not name the food.
+  static const _labelWords = {
+    'classic', 'original', 'style', 'premium', 'pure', 'organic', 'natural', 'brand',
+    'grinder', 'flake', 'leaf', 'value', 'great', 'fl', 'oz', 'g', 'ml', 'lb', 'ct', 'pack',
+  };
 
   static bool isOnHand(PantryItem item, DateTime today) =>
       item.quantity.isFinite &&
@@ -35,7 +62,12 @@ class PantryRecipeMatcher {
       final text = line.trim();
       if (text.isEmpty || text.endsWith(':')) continue;
       final ingredient = Ingredient.parse(line);
-      final name = _name(ingredient.name);
+      var name = _name(ingredient.name);
+      if (_staples.contains(name)) {
+        results.add((ingredient: line, status: PantryIngredientStatus.onHand));
+        continue;
+      }
+      if (!_stock.containsKey(name)) name = _closest(ingredient.name) ?? name;
       final stock = _stock[name];
       final unit = _unit(ingredient.unit);
       final amount = ingredient.quantity;
@@ -61,6 +93,68 @@ class PantryRecipeMatcher {
       results.add((ingredient: line, status: status));
     }
     return results;
+  }
+
+  /// The pantry key whose product name contains every word of the recipe
+  /// line, and whose main word the line also uses. "olive oil" finds
+  /// "Extra Light Olive Oil"; "rice" does not find "rice flour", and
+  /// "garlic cloves" does not find "Garlic Powder". "A or B" tries both.
+  String? _closest(String ingredientName) {
+    String? best;
+    var bestExtra = 1 << 30;
+    for (final option in ingredientName.toLowerCase().split(RegExp(r'\s+or\s+'))) {
+      final wanted = recipeWords(option);
+      if (wanted.isEmpty) continue;
+      for (final MapEntry(key: key, value: product) in _products.entries) {
+        if (!wanted.contains(product.head) || !product.words.containsAll(wanted)) continue;
+        final extra = product.words.length - wanted.length;
+        if (extra < bestExtra || (extra == bestExtra && key.compareTo(best!) < 0)) {
+          best = key;
+          bestExtra = extra;
+        }
+      }
+    }
+    return best;
+  }
+
+  static List<String> _words(String text) => text
+      .toLowerCase()
+      .replaceAll(RegExp(r'\([^)]*\)'), ' ')
+      .replaceAll(RegExp(r'[0-9]+(?:[.,/][0-9]+)?'), ' ')
+      .split(RegExp(r"[^a-z']+"))
+      .map((word) => word.replaceAll("'", ''))
+      .where((word) => word.isNotEmpty)
+      .map(_singular)
+      .toList();
+
+  /// The words that name the food in a recipe line.
+  static Set<String> recipeWords(String text) =>
+      _words(text.split(',').first).where((word) => !_descriptors.contains(word)).toSet();
+
+  /// The words of a pantry product name, without its brand or package size.
+  static List<String> productWords(String name, {String brand = ''}) {
+    final brandWords = _words(brand).toSet();
+    return _words(name.split(',').first)
+        .where((word) => !brandWords.contains(word))
+        .toList();
+  }
+
+  /// The last word that names the food, so "Chicken Broth Classic" is broth.
+  static String? headWord(List<String> words) {
+    for (final word in words.reversed) {
+      if (!_labelWords.contains(word)) return word;
+    }
+    return null;
+  }
+
+  static String _singular(String word) {
+    if (word.length <= 3) return word;
+    if (RegExp(r'(?:toes|ches|shes|xes|zzes)$').hasMatch(word)) return word.substring(0, word.length - 2);
+    if (word.endsWith('ies')) return '${word.substring(0, word.length - 3)}y';
+    const irregular = {'leaves': 'leaf', 'loaves': 'loaf', 'halves': 'half'};
+    if (irregular[word] case final single?) return single;
+    if (word.endsWith('s') && !RegExp(r'(?:ss|us|is)$').hasMatch(word)) return word.substring(0, word.length - 1);
+    return word;
   }
 
   static ({String group, double factor}) _unit(String value) {
