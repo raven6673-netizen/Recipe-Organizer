@@ -43,6 +43,7 @@ class Pantry extends StatefulWidget {
 
 class _PantryState extends State<Pantry> {
   List<PantryItem> _items = [];
+  List<String> _categories = [];
   var _loading = true, _failed = false, _removing = false;
   var _query = '';
   var _filter = _Filter.all;
@@ -60,9 +61,11 @@ class _PantryState extends State<Pantry> {
     try {
       final db = await PantryStore.open(householdId: widget.householdId);
       final result = db.load();
+      final categories = db.categories();
       if (mounted) {
         setState(() {
           _items = result;
+          _categories = categories;
           _selected.retainAll(result.map((item) => item.id!));
           _loading = false;
           _failed = false;
@@ -83,6 +86,7 @@ class _PantryState extends State<Pantry> {
           autoLookup: autoLookup,
           showFallbacks: showFallbacks,
           householdId: widget.householdId,
+          categories: _categories,
         ));
     if (mounted && changed == true) await _load();
   }
@@ -440,11 +444,18 @@ class _PantryState extends State<Pantry> {
     final ids = Set<int>.of(_selected);
     final location = field == _Group.location;
     final label = location ? 'Location' : 'Category';
-    final existing = _items.map((item) => location
-        ? item.location
-        : item.category.isNotEmpty ? item.category : suggestPantryCategory(item.name))
-        .where((value) => value.isNotEmpty).toSet().toList()
-      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final locations = location
+        ? _items.map((item) => item.location)
+            .where((value) => value.isNotEmpty).toSet().toList()
+        : <String>[];
+    locations.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final suggested = _items.where((item) => item.category.isEmpty)
+        .map((item) => suggestPantryCategory(item.name));
+    final categories = {
+      for (final category in suggested)
+        if (category.isNotEmpty) category.toLowerCase(): category,
+      for (final category in _categories) category.toLowerCase(): category,
+    }.values.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     var value = '';
     final result = await showDialog<String>(
       context: context,
@@ -457,16 +468,22 @@ class _PantryState extends State<Pantry> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextField(
-                decoration: InputDecoration(labelText: label),
+                decoration: InputDecoration(
+                  labelText: label,
+                  suffixIcon: !location && categories.isNotEmpty
+                      ? _CategoryPicker(categories: categories,
+                          onSelected: (category) => Navigator.pop(context, category))
+                      : null,
+                ),
                 maxLength: location ? 80 : 60,
                 textCapitalization: TextCapitalization.words,
                 onChanged: (text) => setDialogState(() => value = text.trim()),
               ),
-              if (existing.isNotEmpty)
+              if (locations.isNotEmpty)
                 Wrap(
                   spacing: 6,
                   children: [
-                    for (final option in existing.take(8))
+                    for (final option in locations.take(8))
                       ActionChip(
                         label: Text(option),
                         onPressed: () => Navigator.pop(context, option),
@@ -825,16 +842,35 @@ class _PantryAllergenIcons extends StatelessWidget {
   }
 }
 
+class _CategoryPicker extends StatelessWidget {
+  const _CategoryPicker({required this.categories, required this.onSelected});
+  final List<String> categories;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<String>(
+    tooltip: 'Choose saved category',
+    icon: const Icon(Icons.arrow_drop_down),
+    onSelected: onSelected,
+    itemBuilder: (_) => [
+      for (final category in categories)
+        PopupMenuItem(value: category, child: Text(category)),
+    ],
+  );
+}
+
 class _PantryEditor extends StatefulWidget {
   const _PantryEditor({
     required this.item,
     required this.householdId,
+    required this.categories,
     this.barcode,
     this.openManufacturer = false,
     this.autoLookup = false,
     this.showFallbacks = false,
   });
   final int householdId;
+  final List<String> categories;
   final bool openManufacturer, autoLookup, showFallbacks;
   final String? barcode;
   final PantryItem? item;
@@ -1324,7 +1360,17 @@ class _PantryEditorState extends State<_PantryEditor> {
           decoration: const InputDecoration(labelText: 'Storage location', hintText: 'e.g. fridge')),
         TextFormField(controller: _category, enabled: !_saving, maxLength: 60,
           onChanged: (_) => _categoryEdited = true,
-          decoration: const InputDecoration(labelText: 'Category', hintText: 'e.g. Spices & seasonings')),
+          decoration: InputDecoration(
+            labelText: 'Category',
+            hintText: 'e.g. Spices & seasonings',
+            suffixIcon: _saving || widget.categories.isEmpty ? null : _CategoryPicker(
+              categories: widget.categories,
+              onSelected: (value) {
+                _categoryEdited = true;
+                _category.text = value;
+              },
+            ),
+          )),
         Wrap(
           spacing: 8,
           children: [

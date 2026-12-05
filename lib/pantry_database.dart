@@ -153,6 +153,27 @@ class PantryDatabase {
           WHERE catalog_title<>'' OR manufacturer_label<>'{}'
         """);
       }
+      database.execute("""
+        CREATE TABLE IF NOT EXISTS pantry_categories (
+          name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL CHECK(length(trim(name)) BETWEEN 1 AND 60)
+        )
+      """);
+      database.execute("""
+        INSERT OR IGNORE INTO pantry_categories(name)
+        SELECT trim(category) FROM pantry_items WHERE trim(category)<>'' ORDER BY id
+      """);
+      for (final (trigger, event) in [
+        ('remember_inserted_pantry_category', 'INSERT'),
+        ('remember_updated_pantry_category', 'UPDATE OF category'),
+      ]) {
+        database.execute("""
+          CREATE TRIGGER IF NOT EXISTS $trigger AFTER $event ON pantry_items
+          WHEN trim(NEW.category)<>''
+          BEGIN
+            INSERT OR IGNORE INTO pantry_categories(name) VALUES (trim(NEW.category));
+          END
+        """);
+      }
       database.execute('CREATE INDEX IF NOT EXISTS pantry_barcode_lookup ON pantry_items(barcode_key)');
       database.execute('COMMIT');
     } catch (_) {
@@ -285,6 +306,10 @@ class PantryDatabase {
 
   int pendingWebCount() => database.select(
       'SELECT count(*) AS count FROM pantry_items WHERE web_review_pending=1').single['count'] as int;
+
+  List<String> categories() => database.select(
+    'SELECT name FROM pantry_categories ORDER BY name COLLATE NOCASE',
+  ).map((row) => row['name'] as String).toList();
 
   List<PantryItem> load() => _items();
 

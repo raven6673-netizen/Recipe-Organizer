@@ -270,4 +270,45 @@ void main() {
             symbol.status == DietaryStatus.ingredient),
         isTrue);
   });
+  testWidgets('a typed category can be picked on another pantry item', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(660, 1150);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final db = PantryDatabase(sqlite3.openInMemory());
+    PantryStore.testDatabase = db;
+    addTearDown(() { PantryStore.testDatabase = null; db.close(); });
+    db.put(const PantryItem(name: 'Example one', quantity: 1));
+    db.put(const PantryItem(name: 'Example two', quantity: 1));
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(
+      body: SingleChildScrollView(child: Pantry()),
+    )));
+    await tester.pumpAndSettle();
+
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+    final input = find.widgetWithText(TextFormField, 'Category');
+    await tap(find.text('Example one'));
+    await tester.ensureVisible(input);
+    await tester.enterText(input, 'Grill spices');
+    await tap(find.text('Save item'));
+    expect(db.categories(), ['Grill spices']);
+
+    await tap(find.text('Example two'));
+    await tap(find.byTooltip('Choose saved category'));
+    await tap(find.text('Grill spices'));
+    await tap(find.text('Save item'));
+    expect(db.load().map((item) => item.category), ['Grill spices', 'Grill spices']);
+
+    db.organize(db.load().map((item) => item.id!).toSet(), category: 'Cooking spices');
+    expect(db.categories(), ['Cooking spices', 'Grill spices']);
+    for (final item in db.load()) {
+      db.remove(item.id!);
+    }
+    expect(db.categories(), ['Cooking spices', 'Grill spices']);
+  });
+
 }
