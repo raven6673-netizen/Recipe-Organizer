@@ -46,6 +46,8 @@ class RecipeDatabase {
     final payload = jsonEncode(recipe);
     final now = DateTime.now().toUtc().toIso8601String();
     db.execute('INSERT INTO recipes VALUES (?, ?, ?, ?, NULL) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at, deleted_at=NULL WHERE recipes.payload != excluded.payload OR recipes.deleted_at IS NOT NULL', [id,payload,now,now]);
+    // An identical, active recipe needs no ingredient rewrite.
+    if (db.updatedRows == 0) return;
     // A changed recipe must not revive an old bookmark if it is edited back.
     db.execute('DELETE FROM cooking_progress WHERE recipe_id=? AND revision<>?',
         [id, cookingRevision(recipe['ingredients'] as List, recipe['steps'] as List? ?? const [])]);
@@ -160,6 +162,21 @@ class RecipeDatabase {
       for (final recipe in recipes) { put(recipe); }
     });
   }
+  /// Write one recipe. Other recipes and their attachments are not touched.
+  void upsert(Map<String, dynamic> recipe) => transaction(() => put(recipe));
+
+  /// Move one recipe to Recently deleted. Returns false if it was not active.
+  bool delete(String id) {
+    var deleted = false;
+    transaction(() {
+      final now = DateTime.now().toUtc().toIso8601String();
+      db.execute('UPDATE recipes SET deleted_at=?, updated_at=? WHERE id=? AND deleted_at IS NULL', [now, now, id]);
+      deleted = db.updatedRows > 0;
+      if (deleted) db.execute('DELETE FROM cooking_progress WHERE recipe_id=?', [id]);
+    });
+    return deleted;
+  }
+
   void restore(String id) {
     final now = DateTime.now().toUtc().toIso8601String();
     db.execute('UPDATE recipes SET deleted_at=NULL, updated_at=? WHERE id=? AND deleted_at IS NOT NULL', [now,id]);

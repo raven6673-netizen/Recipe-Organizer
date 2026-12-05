@@ -29,6 +29,8 @@ android {
 
 dependencies {
     implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.21.1'
-    implementation 'com.quickbirdstudios:opencv:4.5.3'
+    // Official OpenCV build: its native libraries are 16 KB page aligned
+    // (the old com.quickbirdstudios:opencv:4.5.3 was not).
+    implementation 'org.opencv:opencv:4.14.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
 }

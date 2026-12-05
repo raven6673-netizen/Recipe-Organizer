@@ -110,6 +110,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    await tap('Previews for testing');
     await tap('Shared households preview');
     expect(find.textContaining('Demo only.'), findsOneWidget);
     await tap('Try as Alex');

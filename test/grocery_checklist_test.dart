@@ -6,6 +6,7 @@ import 'package:recipe_organizer/grocery_checklist.dart';
 import 'package:recipe_organizer/grocery_checklist_page.dart';
 import 'package:recipe_organizer/meal_plan.dart';
 import 'package:recipe_organizer/meal_planner.dart';
+import 'package:recipe_organizer/pantry_database.dart';
 import 'package:recipe_organizer/recipe_database.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -119,6 +120,53 @@ void main() {
     expect(after.lines.first.checked, isTrue);
     expect(after.extras.first.checked, isFalse);
     expect(after.extras.last.checked, isTrue);
+  });
+
+  test('finds planned lines that the pantry has in stock', () async {
+    final db = cookbook()..put(soup.toJson());
+    final pantry = PantryDatabase(sqlite3.openInMemory())
+      ..put(const PantryItem(name: 'Coarse Kosher Salt', quantity: 1))
+      ..put(const PantryItem(name: 'Black beans', quantity: 0));
+    addTearDown(pantry.close);
+    final meals = MealPlanStore(database: db);
+    final list = GroceryChecklistStore(meals, openPantry: (_) async => pantry);
+    await meals.assign(monday, MealSlot.dinner, soup.id);
+    final week = await list.load(monday);
+    final found = await list.pantryMatches(week.lines, DateTime(2026, 12, 5));
+    final salt = week.lines.singleWhere((line) => line.text == 'Salt to taste');
+    expect(found, {salt.key: 'Coarse Kosher Salt'}, reason: 'beans are out of stock');
+    expect(remainingGroceryText(week, skip: found.keys.toSet()), '• 1 cup beans');
+    expect(remainingGroceryText(week), '• 1 cup beans\n• Salt to taste');
+  });
+
+  testWidgets('lists pantry items last and leaves them out of the copy', (tester) async {
+    final db = cookbook()..put(soup.toJson());
+    final pantry = PantryDatabase(sqlite3.openInMemory())
+      ..put(const PantryItem(name: 'Coarse Kosher Salt', quantity: 1));
+    addTearDown(pantry.close);
+    final meals = MealPlanStore(database: db);
+    final list = GroceryChecklistStore(meals, openPantry: (_) async => pantry);
+    await meals.assign(monday, MealSlot.dinner, soup.id);
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final copied = <String>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(MaterialApp(home: GroceryChecklistPage(monday: monday, store: list)));
+    await tester.pumpAndSettle();
+    final heading = find.text('Probably in your pantry');
+    expect(heading, findsOneWidget);
+    expect(find.textContaining('In pantry: Coarse Kosher Salt'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('1 cup beans')).dy, lessThan(tester.getTopLeft(heading).dy));
+    expect(tester.getTopLeft(find.text('Salt to taste')).dy, greaterThan(tester.getTopLeft(heading).dy));
+    expect(find.text('Copy leaves out 1 item found in your pantry.'), findsOneWidget);
+    final copy = find.text('Copy remaining groceries');
+    await tester.ensureVisible(copy);
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(copied, ['• 1 cup beans']);
   });
 
   testWidgets('hides checked ingredients and extras without clearing them', (tester) async {

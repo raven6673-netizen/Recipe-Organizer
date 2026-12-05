@@ -47,6 +47,43 @@ void main() {
     expect((await RecipeStore().load()).single.title, fullName);
   });
 
+  testWidgets('favorite and delete write only the recipe that changed', (tester) async {
+    final db = RecipeDatabase(sqlite3.openInMemory());
+    RecipeStore.testDatabase = db;
+    addTearDown(() { RecipeStore.testDatabase = null; db.close(); });
+    const soup = Recipe(id: 'soup', title: 'Soup', ingredients: ['1 onion'], steps: ['Simmer.']);
+    await RecipeStore().save([recipe, soup]);
+    db.db.execute("UPDATE recipes SET updated_at='untouched'");
+    String stamp(String id) => db.db.select('SELECT updated_at FROM recipes WHERE id=?', [id]).single['updated_at'] as String;
+    // Rewritten ingredient rows get new rowids; untouched rows keep theirs.
+    List<Object?> fixtureRows() => db.db.select("SELECT rowid FROM ingredients WHERE recipe_id='fixture'").map((r) => r['rowid']).toList();
+    final fixtureIngredients = fixtureRows();
+
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(
+      body: SingleChildScrollView(child: Cookbook()),
+    )));
+    await tester.pumpAndSettle();
+    final soupCard = find.ancestor(of: find.text('Soup'), matching: find.byType(Card));
+    await tester.tap(find.descendant(of: soupCard, matching: find.byTooltip('Toggle favorite')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: soupCard, matching: find.byIcon(Icons.favorite)), findsOneWidget);
+    expect(stamp('fixture'), 'untouched');
+    expect(fixtureRows(), fixtureIngredients);
+    expect(stamp('soup'), isNot('untouched'));
+    expect(db.loadActiveRecipe('soup')!['favorite'], isTrue);
+
+    db.db.execute("UPDATE recipes SET updated_at='untouched'");
+    await tester.tap(find.descendant(of: soupCard, matching: find.byTooltip('Delete recipe')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('Soup'), findsNothing);
+    expect(stamp('fixture'), 'untouched');
+    expect(fixtureRows(), fixtureIngredients);
+    expect((await RecipeStore().load()).single.id, 'fixture');
+    expect((await RecipeStore().load(deleted: true)).single.id, 'soup');
+  });
+
   testWidgets('review never silently overwrites an existing name', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: RecipeEditor(recipe: recipe)));
     final extract = find.text('Extract recipe details');

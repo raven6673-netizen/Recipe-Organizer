@@ -4,6 +4,7 @@ import 'cookbook.dart';
 import 'grocery_checklist.dart';
 import 'grocery_checklist_page.dart';
 import 'meal_plan.dart';
+import 'pantry_database.dart';
 
 enum _MealActionKind { assign, open, clear, markCooked, markNotCooked }
 
@@ -133,6 +134,7 @@ class _MealPlannerState extends State<MealPlanner> {
         await Navigator.of(context).push<void>(
           MaterialPageRoute(builder: (_) => RecipeCardPage(
             recipe: recipe, cookingDatabase: _store.open,
+            openPantry: () => PantryStore.open(householdId: _store.householdId),
           )),
         );
       } else if (action.kind == _MealActionKind.clear) {

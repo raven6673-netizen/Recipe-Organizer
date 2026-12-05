@@ -15,7 +15,22 @@ class GroceryChecklistPage extends StatefulWidget {
 }
 
 class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
-  late Future<GroceryWeek> _items = widget.store.load(widget.monday);
+  late Future<GroceryWeek> _items = _loadWeek();
+  /// Line key to the pantry product that probably covers it.
+  Map<String, String> _inPantry = const {};
+
+  Future<GroceryWeek> _loadWeek() {
+    final week = widget.store.load(widget.monday);
+    week.then((loaded) async {
+      try {
+        final found = await widget.store.pantryMatches(loaded.lines, DateTime.now());
+        if (mounted) setState(() => _inPantry = found);
+      } catch (_) {
+        // Without a readable pantry the list simply shows every line.
+      }
+    }, onError: (_) {});
+    return week;
+  }
   bool _busy = false, _hideChecked = false;
   final _search = TextEditingController();
   static final _whitespace = RegExp(r'\s+');
@@ -26,7 +41,24 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
     super.dispose();
   }
 
-  void _reload() => setState(() => _items = widget.store.load(widget.monday));
+  void _reload() => setState(() => _items = _loadWeek());
+
+  Widget _lineRow(GroceryLine item) => Row(
+    children: [
+      Expanded(child: CheckboxListTile(
+        key: ValueKey(item.key),
+        title: Text(item.text),
+        subtitle: Text([
+          if (_inPantry[item.key] case final product?) 'In pantry: $product',
+          if (item.uses > 1) '${item.uses} uses',
+          ...item.recipes,
+        ].join(' · ')),
+        value: item.checked,
+        onChanged: _busy ? null : (checked) => _mark(item, checked == true),
+      )),
+      _storeButton(item.text),
+    ],
+  );
 
   Future<void> _copyRemaining(String text) async {
     if (_busy || text.isEmpty) return;
@@ -90,7 +122,7 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _items = widget.store.load(widget.monday);
+          _items = _loadWeek();
         });
       }
     }
@@ -125,7 +157,9 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
         builder: (context, snapshot) {
           final result = snapshot.data;
           final copyText = result == null || snapshot.connectionState != ConnectionState.done
-              ? '' : remainingGroceryText(result);
+              ? '' : remainingGroceryText(result, skip: _inPantry.keys.toSet());
+          final skipped = (result?.lines ?? const <GroceryLine>[])
+              .where((line) => !line.checked && _inPantry.containsKey(line.key)).length;
           final lines = result?.lines ?? const <GroceryLine>[];
           final extras = result?.extras ?? const <GroceryExtra>[];
           final count = lines.length + extras.length;
@@ -143,7 +177,7 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
             children: [
               Text('${dates.formatShortDate(widget.monday)} to ${dates.formatShortDate(last)}',
                   style: Theme.of(context).textTheme.titleLarge),
-              const Text('Amounts are kept as written. Repeated lines show the number of uses; pantry stock is not subtracted.'),
+              const Text('Amounts are kept as written. Repeated lines show the number of uses. Ingredients found in your pantry are listed last; check the amount you have.'),
               const SizedBox(height: 12),
               Wrap(
                 spacing: 12,
@@ -181,7 +215,7 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
                     decoration: InputDecoration(
                       labelText: 'Find groceries',
                       prefixIcon: const Icon(Icons.search),
-                      helperText: terms.isEmpty ? null : 'Copy still includes all unchecked items.',
+                      helperText: terms.isEmpty ? null : 'Copy still includes all unchecked items not found in your pantry.',
                       suffixIcon: _search.text.isEmpty ? null : IconButton(
                         tooltip: 'Clear grocery search',
                         icon: const Icon(Icons.close),
@@ -207,6 +241,8 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
                     liveRegion: true,
                     child: Text('$checked of $count checked'),
                   ),
+                  if (skipped > 0)
+                    Text('Copy leaves out $skipped ${skipped == 1 ? 'item' : 'items'} found in your pantry.'),
                   if (terms.isNotEmpty && visibleLines.isEmpty && visibleExtras.isEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
@@ -260,22 +296,16 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
                 if (lines.isEmpty && !allHidden)
                   const Text('No ingredients yet. Schedule a recipe with ingredients in Planner.'),
                 if (visibleLines.isNotEmpty) ...[
-                  for (final item in visibleLines)
-                    Row(
-                      children: [
-                        Expanded(child: CheckboxListTile(
-                          key: ValueKey(item.key),
-                          title: Text(item.text),
-                          subtitle: Text([
-                            if (item.uses > 1) '${item.uses} uses',
-                            ...item.recipes,
-                          ].join(' · ')),
-                          value: item.checked,
-                          onChanged: _busy ? null : (checked) => _mark(item, checked == true),
-                        )),
-                        _storeButton(item.text),
-                      ],
+                  for (final item in visibleLines.where((line) => !_inPantry.containsKey(line.key)))
+                    _lineRow(item),
+                  if (visibleLines.any((line) => _inPantry.containsKey(line.key))) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text('Probably in your pantry', style: Theme.of(context).textTheme.titleMedium),
                     ),
+                    for (final item in visibleLines.where((line) => _inPantry.containsKey(line.key)))
+                      _lineRow(item),
+                  ],
                 ],
               ],
             ],

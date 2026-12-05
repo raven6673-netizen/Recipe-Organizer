@@ -8,6 +8,7 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:file_selector/file_selector.dart';
 import 'package:image_picker/image_picker.dart' as camera;
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
+import 'base64_image_cache.dart';
 import 'dietary_preferences.dart';
 import 'local_households.dart';
 import 'dietary_symbols.dart';
@@ -17,11 +18,13 @@ import 'recipe_cook_estimate.dart';
 import 'recipe_cook_page.dart';
 import 'ingredient.dart';
 import 'pantry_database.dart';
+import 'pantry_cooked_update.dart';
 import 'pantry_recipe_match.dart';
 import 'recipe_pdf.dart';
 import 'recipe_lookup.dart';
 import 'recipe_pdf_reading_order.dart';
 import 'recipe_pdf_text_layer.dart';
+import 'recipe_ocr_cleanup.dart';
 import 'recipe_scan_review.dart';
 import 'package:recipe_handwriting/recipe_handwriting.dart';
 import 'website_recipe_import.dart';
@@ -41,6 +44,14 @@ class Recipe {
   Map<String, Object> toJson() => {'id': id, 'title': title, 'ingredients': ingredients, 'steps': steps, 'favorite': favorite, 'servings': servings, 'prepMinutes': prepMinutes, 'cookMinutes': cookMinutes, 'category': category, 'notes': notes, 'photoBase64': photoBase64, 'originalSource': originalSource, 'sourceImageBase64': sourceImageBase64, 'sourceImageExtraBase64': sourceImageExtraBase64, 'sourceImageQuarterTurns': sourceImageQuarterTurns, 'sourcePdfBase64': sourcePdfBase64};
   factory Recipe.fromJson(Map<String, dynamic> json) => Recipe(id: json['id'] as String, title: json['title'] as String, ingredients: List<String>.from(json['ingredients'] as List), steps: List<String>.from(json['steps'] as List), favorite: json['favorite'] as bool, servings: json['servings'] as int? ?? 0, prepMinutes: json['prepMinutes'] as int? ?? 0, cookMinutes: json['cookMinutes'] as int? ?? 0, category: json['category'] as String? ?? '', notes: json['notes'] as String? ?? '', photoBase64: json['photoBase64'] as String? ?? '', originalSource: json['originalSource'] as String? ?? '', sourceImageBase64: json['sourceImageBase64'] as String? ?? '', sourceImageExtraBase64: List<String>.from(json['sourceImageExtraBase64'] as List? ?? const []), sourceImageQuarterTurns: List<int>.from(json['sourceImageQuarterTurns'] as List? ?? const []), sourcePdfBase64: json['sourcePdfBase64'] as String? ?? '');
   Recipe toggleFavorite() => Recipe(id: id, title: title, ingredients: ingredients, steps: steps, favorite: !favorite, servings: servings, prepMinutes: prepMinutes, cookMinutes: cookMinutes, category: category, notes: notes, photoBase64: photoBase64, originalSource: originalSource, sourceImageBase64: sourceImageBase64, sourceImageExtraBase64: sourceImageExtraBase64, sourceImageQuarterTurns: sourceImageQuarterTurns, sourcePdfBase64: sourcePdfBase64);
+}
+
+/// Shows a base64 attachment without decoding it again on every rebuild.
+Widget _base64Image(String base64, {required double height, required String unavailable, int? cacheWidth}) {
+  final bytes = Base64ImageCache.shared.bytes(base64);
+  if (bytes == null) return Text(unavailable);
+  return Image.memory(bytes, height: height, cacheWidth: cacheWidth, fit: BoxFit.contain,
+      errorBuilder: (_, __, ___) => Text(unavailable));
 }
 
 class RecipePdfSource {
@@ -143,6 +154,8 @@ class RecipeStore {
   }
   Future<List<Recipe>> load({bool deleted = false}) async => (await database()).load(deleted: deleted).map(Recipe.fromJson).toList();
   Future<void> save(List<Recipe> recipes) async => (await database()).save(recipes.map((r) => r.toJson()).toList());
+  Future<void> upsert(Recipe recipe) async => (await database()).upsert(recipe.toJson());
+  Future<void> delete(String id) async => (await database()).delete(id);
   Future<void> restore(String id) async => (await database()).restore(id);
 }
 
@@ -171,12 +184,13 @@ class _CookbookState extends State<Cookbook> {
       if (mounted) setState(() { loading = false; failed = true; });
     }
   }
-  Future<bool> persist(List<Recipe> next) async {
+  /// Writes only the changed recipe, then updates the in-memory list.
+  Future<bool> _persist(Future<void> Function() write, List<Recipe> Function() next) async {
     if (busy || failed) return false;
     setState(() => busy = true);
     try {
-      await store.save(next);
-      if (mounted) setState(() => recipes = next);
+      await write();
+      if (mounted) setState(() => recipes = next());
       return true;
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to save recipes. Please retry.')));
@@ -190,16 +204,17 @@ class _CookbookState extends State<Cookbook> {
     if (!mounted || result == null) return;
     await _saveRecipe(result);
   }
-  Future<bool> _saveRecipe(Recipe updated) {
+  Future<bool> _saveRecipe(Recipe updated) => _persist(() => store.upsert(updated), () {
     final exists = recipes.any((recipe) => recipe.id == updated.id);
-    return persist([
+    return [
       for (final recipe in recipes) recipe.id == updated.id ? updated : recipe,
       if (!exists) updated,
-    ]);
-  }
+    ];
+  });
   Future<void> _openCard(Recipe recipe) async {
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => RecipeCardPage(recipe: recipe, save: _saveRecipe,
+          openPantry: () => PantryStore.open(householdId: widget.householdId),
           cookingDatabase: store.database),
     ));
   }
@@ -222,7 +237,9 @@ class _CookbookState extends State<Cookbook> {
   }
   Future<void> remove(Recipe recipe) async {
     final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(title: const Text('Delete recipe?'), content: Text('Remove ${recipe.title} from this cookbook?'), actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')), TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete'))]));
-    if (mounted && confirmed == true) await persist(recipes.where((r) => r.id != recipe.id).toList());
+    if (mounted && confirmed == true) {
+      await _persist(() => store.delete(recipe.id), () => recipes.where((r) => r.id != recipe.id).toList());
+    }
   }
   @override
   Widget build(BuildContext context) {
@@ -252,7 +269,7 @@ class _CookbookState extends State<Cookbook> {
           ListTile(
         title: Text(r.title), subtitle: Text('${r.ingredients.length} ingredients · ${r.steps.length} steps'),
         onTap: busy ? null : () => _openCard(r),
-        trailing: Row(mainAxisSize: MainAxisSize.min, children: [IconButton(tooltip: 'Scale recipe', onPressed: busy ? null : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecipeScale(recipe: r))), icon: const Icon(Icons.calculate_outlined)), IconButton(tooltip: 'Delete recipe', onPressed: busy ? null : () => remove(r), icon: const Icon(Icons.delete_outline)), IconButton(tooltip: 'Toggle favorite', onPressed: busy ? null : () => persist([for (final item in recipes) item.id == r.id ? item.toggleFavorite() : item]), icon: Icon(r.favorite ? Icons.favorite : Icons.favorite_border))]),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [IconButton(tooltip: 'Scale recipe', onPressed: busy ? null : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RecipeScale(recipe: r))), icon: const Icon(Icons.calculate_outlined)), IconButton(tooltip: 'Delete recipe', onPressed: busy ? null : () => remove(r), icon: const Icon(Icons.delete_outline)), IconButton(tooltip: 'Toggle favorite', onPressed: busy ? null : () => _saveRecipe(r.toggleFavorite()), icon: Icon(r.favorite ? Icons.favorite : Icons.favorite_border))]),
           ),
           if (watches.isNotEmpty)
             Padding(
@@ -264,6 +281,16 @@ class _CookbookState extends State<Cookbook> {
       )),
     ]);
   }
+}
+
+/// "3 of 5 ingredients on hand · 1 more in your pantry, check the amount".
+String _pantrySummary(_PantrySuggestion match) {
+  if (match.ready) return 'All ingredients on hand';
+  final found = match.ingredients.length - match.onHand - match.missing;
+  final onHand = '${match.onHand} of ${match.ingredients.length} ingredients on hand';
+  if (found == 0) return onHand;
+  return '$onHand · $found more in your pantry, check the '
+      '${found == 1 ? 'amount' : 'amounts'}';
 }
 
 class _PantrySuggestion {
@@ -374,9 +401,7 @@ class _CookFromPantryPageState extends State<_CookFromPantryPage> {
               final watches = DietaryScope.selection(context);
               return Card(child: ExpansionTile(
                 title: Text(match.recipe.title),
-                subtitle: Text(match.ready
-                    ? 'All ingredients on hand'
-                    : '${match.onHand} of ${match.ingredients.length} ingredients on hand'),
+                subtitle: Text(_pantrySummary(match)),
                 children: [
                   if (watches.isNotEmpty)
                     DietaryBadges(checks: _recipeChecks(watches, match.recipe)
@@ -408,10 +433,12 @@ Iterable<DietaryCheck> _recipeChecks(Set<DietaryWatch> watches, Recipe recipe) =
 
 /// A read-only card for cooking. Editing is a separate, explicit action.
 class RecipeCardPage extends StatefulWidget {
-  const RecipeCardPage({super.key, required this.recipe, this.save, this.cookingDatabase});
+  const RecipeCardPage({super.key, required this.recipe, this.save, this.cookingDatabase, this.openPantry});
   final Recipe recipe;
   final Future<bool> Function(Recipe)? save;
   final Future<RecipeDatabase> Function()? cookingDatabase;
+  /// When given, finishing cooking offers to lower used pantry items.
+  final Future<PantryDatabase> Function()? openPantry;
 
   @override
   State<RecipeCardPage> createState() => _RecipeCardPageState();
@@ -456,14 +483,15 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
       }
     }
     setState(() => _cookingOpen = true);
+    var finished = false;
     try {
-      await Navigator.of(context).push<void>(MaterialPageRoute(
+      finished = await Navigator.of(context).push<bool>(MaterialPageRoute(
         builder: (_) => RecipeCookPage(
           title: recipe.title, steps: recipe.steps, ingredients: recipe.ingredients,
           initialStep: step ?? 0,
           saveStep: widget.cookingDatabase == null ? null : saveStep,
         ),
-      ));
+      )) == true;
     } finally {
       if (mounted) {
         setState(() {
@@ -471,6 +499,11 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
           _progress = _loadProgress(_recipe);
         });
       }
+    }
+    // After the card is usable again, so a slow pantry never holds it up.
+    final openPantry = widget.openPantry;
+    if (finished && openPantry != null && mounted) {
+      await offerPantryUpdate(context, ingredients: recipe.ingredients, openPantry: openPantry);
     }
   }
 
@@ -495,14 +528,11 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
   }
 
   Widget? _cover() {
-    if (_recipe.photoBase64.isEmpty) return null;
-    try {
-      return Image.memory(base64Decode(_recipe.photoBase64), height: 220,
-          width: double.infinity, fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => const Text('Cover photo unavailable'));
-    } on FormatException {
-      return null;
-    }
+    final bytes = Base64ImageCache.shared.bytes(_recipe.photoBase64);
+    if (bytes == null) return null;
+    return Image.memory(bytes, height: 220,
+        width: double.infinity, fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => const Text('Cover photo unavailable'));
   }
 
   Widget _section(BuildContext context, String title, List<Widget> children) => Card(
@@ -871,12 +901,14 @@ class _RecipeEditorState extends State<RecipeEditor> {
     setState(() => recognizing = true);
     Directory? temporary;
     var useTranscriptionFile = false;
+    var tryHandwriting = false;
     final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       final folder = await Directory.systemTemp.createTemp('recipe_ocr_');
       temporary = folder;
       final drafts = <String>[];
       final qualities = <RecipeScanQuality>[];
+      final fixes = <List<OcrFix>>[];
       final displayTurns = List<int>.of(scanTurns);
       var length = 0;
       for (var index = 0; index < scanPages.length; index++) {
@@ -929,14 +961,16 @@ class _RecipeEditorState extends State<RecipeEditor> {
                   RecipeOcrWord(word.text, word.boundingBox),
           ]);
         }
-        length += text.length + 2;
+        final cleaned = RecipeOcrCleanup.apply(text);
+        length += cleaned.text.length + 2;
         if (length > 100000) throw const FormatException('Text exceeds limit');
-        drafts.add(text);
+        drafts.add(cleaned.text);
+        fixes.add(cleaned.fixes);
         qualities.add(quality);
       }
       if (!mounted) return;
       var acknowledged = false;
-      final reviewed = await showDialog<({String? text, bool useFile})>(context: context, builder: (context) =>
+      final reviewed = await showDialog<({String? text, bool useFile, bool tryHandwriting})>(context: context, builder: (context) =>
         StatefulBuilder(builder: (context, updateDialog) => AlertDialog(
           title: Text(handwriting ? 'Review handwritten text' : 'Review scanned text'),
           content: SizedBox(
@@ -953,6 +987,17 @@ class _RecipeEditorState extends State<RecipeEditor> {
                   Text('Page ${index + 1}', style: Theme.of(context).textTheme.titleMedium),
                   if (qualities[index].needsCare)
                     const Text('Unclear scan. Correct or transcribe this page rather than relying on the recognized text.'),
+                  if (qualities[index].needsCare && !handwriting)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: () => Navigator.pop(context, (text: null, useFile: false, tryHandwriting: true)),
+                        icon: const Icon(Icons.draw_outlined),
+                        label: const Text('Handwritten card? Try handwritten text instead'),
+                      ),
+                    ),
+                  if (fixes[index].isNotEmpty)
+                    Text(RecipeOcrCleanup.describe(fixes[index])),
                   if (displayTurns[index] != scanTurns[index])
                     const Text('The app rotated this page for recognition. Check that it is upright.'),
                   Semantics(
@@ -960,8 +1005,8 @@ class _RecipeEditorState extends State<RecipeEditor> {
                     image: true,
                     child: RotatedBox(
                       quarterTurns: displayTurns[index],
-                      child: Image.memory(base64Decode(scanPages[index]), height: 146,
-                          cacheWidth: 720, fit: BoxFit.contain),
+                      child: _base64Image(scanPages[index], height: 146,
+                          cacheWidth: 720, unavailable: 'Scan unavailable'),
                     ),
                   ),
                   TextFormField(
@@ -987,19 +1032,21 @@ class _RecipeEditorState extends State<RecipeEditor> {
           actions: [
             TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
             TextButton(
-              onPressed: () => Navigator.pop(context, (text: null, useFile: true)),
+              onPressed: () => Navigator.pop(context, (text: null, useFile: true, tryHandwriting: false)),
               child: const Text('Import transcription'),
             ),
             FilledButton(
               onPressed: acknowledged && drafts.any((page) => page.trim().isNotEmpty)
-                  ? () => Navigator.pop(context, (text: drafts.join('\n\n'), useFile: false))
+                  ? () => Navigator.pop(context, (text: drafts.join('\n\n'), useFile: false, tryHandwriting: false))
                   : null,
               child: const Text('Use reviewed text'),
             ),
           ],
         )));
       if (!mounted || reviewed == null) return;
-      if (reviewed.useFile) {
+      if (reviewed.tryHandwriting) {
+        tryHandwriting = true;
+      } else if (reviewed.useFile) {
         useTranscriptionFile = true;
       } else {
         final accepted = RecipeTextDraft.decodeSource(utf8.encode(reviewed.text ?? ''));
@@ -1035,7 +1082,10 @@ class _RecipeEditorState extends State<RecipeEditor> {
       }
     }
     if (mounted && useTranscriptionFile) await importTextFile();
+    // Runs after `recognizing` is reset; it shows the handwriting warning first.
+    if (mounted && tryHandwriting) await recognizeScan(handwriting: true);
   }
+
   bool importingWebsite = false;
   String? get _savedWebsite {
     final original = widget.recipe?.originalSource ?? '';
@@ -1179,7 +1229,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
     appBar: AppBar(title: Text(widget.recipe == null ? 'New recipe' : 'Edit recipe')),
     body: SingleChildScrollView(padding: const EdgeInsets.all(24), child: Form(key: form, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       TextFormField(controller: title, decoration: const InputDecoration(labelText: 'Recipe name'), validator: (v) => (v ?? '').trim().isEmpty ? 'Enter a recipe name' : null),
-      if (photoBase64.isNotEmpty) Image.memory(base64Decode(photoBase64), height: 150, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Text('Photo unavailable')),
+      if (photoBase64.isNotEmpty) _base64Image(photoBase64, height: 150, unavailable: 'Photo unavailable'),
       TextButton(onPressed: pickPhoto, child: Text(photoBase64.isEmpty ? 'Add cover photo' : 'Replace cover photo')),
       if (photoBase64.isNotEmpty) TextButton(onPressed: () => setState(() => photoBase64 = ''), child: const Text('Remove recipe photo')),
       const Padding(
@@ -1195,8 +1245,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
                 Text('Page ${index + 1}'),
                 RotatedBox(
                   quarterTurns: scanTurns[index],
-                  child: Image.memory(base64Decode(scanPages[index]), height: 200, fit: BoxFit.contain,
-                      errorBuilder: (_, error, stack) => const Text('Scan unavailable')),
+                  child: _base64Image(scanPages[index], height: 200, unavailable: 'Scan unavailable'),
                 ),
                 Wrap(children: [
                   TextButton(

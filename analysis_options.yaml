@@ -1,0 +1,7 @@
+# Lints for the Recipe Organizer app. `flutter analyze` (run by CI) reads
+# this file. See https://dart.dev/tools/analysis for options.
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**

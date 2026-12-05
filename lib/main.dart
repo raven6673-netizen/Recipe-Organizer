@@ -211,37 +211,11 @@ class _KitchenHomeState extends State<KitchenHome> {
           ),
           if (households.ready && selected == 4) Card(
             child: ListTile(
-              leading: const Icon(Icons.cloud_outlined),
-              title: const Text('Shared households preview'),
-              subtitle: const Text('Try invitations without sharing your local data'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => const CloudHouseholdsPage(),
-                ),
-              ),
-            ),
-          ),
-          if (households.ready && selected == 4) Card(
-            child: ListTile(
               leading: const Icon(Icons.tune),
               title: const Text('Allergens & sensitivities'),
               subtitle: const Text('Choose the flags shown in Pantry and Recipes'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => DietaryScope.open(context),
-            ),
-          ),
-          if (households.ready && selected == 4) Card(
-            child: ListTile(
-              leading: const Icon(Icons.sync_problem_outlined),
-              title: const Text('Offline sync demo'),
-              subtitle: const Text('Queue an edit and compare conflicting versions'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => const OfflineSyncDemoPage(),
-                ),
-              ),
             ),
           ),
           if (households.ready && selected == 4) Card(
@@ -297,16 +271,46 @@ class _KitchenHomeState extends State<KitchenHome> {
             ),
           ),
           if (households.ready && selected == 4) Card(
-            child: ListTile(
-              leading: const Icon(Icons.fact_check_outlined),
-              title: const Text('Share review demo'),
-              subtitle: const Text('Review exactly which records would be copied'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => const HouseholdShareReviewDemo(),
+            child: ExpansionTile(
+              key: const PageStorageKey('previews-for-testing'),
+              leading: const Icon(Icons.science_outlined),
+              title: const Text('Previews for testing'),
+              subtitle: const Text('Demos that do not use your recipes or pantry'),
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.cloud_outlined),
+                  title: const Text('Shared households preview'),
+                  subtitle: const Text('Try invitations without sharing your local data'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => const CloudHouseholdsPage(),
+                    ),
+                  ),
                 ),
-              ),
+                ListTile(
+                  leading: const Icon(Icons.sync_problem_outlined),
+                  title: const Text('Offline sync demo'),
+                  subtitle: const Text('Queue an edit and compare conflicting versions'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => const OfflineSyncDemoPage(),
+                    ),
+                  ),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.fact_check_outlined),
+                  title: const Text('Share review demo'),
+                  subtitle: const Text('Review exactly which records would be copied'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => const HouseholdShareReviewDemo(),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           if (households.ready && selected == 0)

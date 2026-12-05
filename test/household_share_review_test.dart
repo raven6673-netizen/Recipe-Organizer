@@ -61,6 +61,7 @@ void main() {
       of: find.byType(NavigationBar), matching: find.text('Household'),
     );
     await tap(nav);
+    await tap(find.text('Previews for testing'));
     await tap(find.text('Share review demo'));
 
     final review = find.widgetWithText(FilledButton, 'Review selected records');

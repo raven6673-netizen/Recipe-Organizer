@@ -44,6 +44,75 @@ void main() {
     expect(statuses(['1 g rice flour']), [PantryIngredientStatus.missing]);
   });
 
+  test('finds longer product names but not different foods', () {
+    final matcher = PantryRecipeMatcher([
+      const PantryItem(name: 'Extra Light Olive Oil', quantity: 1),
+      const PantryItem(name: 'Coarse Kosher Salt', quantity: 1),
+      const PantryItem(name: 'Mccormick Pure Ground Black Pepper', quantity: 1, brand: 'McCormick'),
+      const PantryItem(name: 'Oregano', quantity: 1),
+      const PantryItem(name: 'Great Value Paprika, 2.5 oz', quantity: 1, brand: 'Great Value'),
+      const PantryItem(name: 'Basil Leaves', quantity: 1),
+      const PantryItem(name: 'Garlic Powder', quantity: 1),
+      const PantryItem(name: 'Kosher Minced Onion', quantity: 1),
+      const PantryItem(name: 'Rice flour', quantity: 1),
+      const PantryItem(name: 'Chicken Broth Classic', quantity: 1),
+      const PantryItem(name: 'Whole Cloves', quantity: 0),
+      const PantryItem(name: 'Wild Caught Light Tuna in Water', quantity: 1),
+    ], DateTime(2026, 12, 5));
+    String found(String line) => matcher.match([line]).single.status.name;
+    // Found: every word of the line is in the product, and they share the main word.
+    expect(found('2 tablespoons olive oil (divided)'), 'checkAmount');
+    expect(found('1 teaspoon kosher salt (divided)'), 'checkAmount');
+    expect(found('Freshly ground black pepper'), 'checkAmount');
+    expect(found('½ teaspoon dried oregano'), 'checkAmount');
+    expect(found('1 tsp paprika'), 'checkAmount');
+    expect(found('¼ cup julienned fresh basil or chopped Italian parsley'), 'checkAmount');
+    expect(found('1 cup chicken broth'), 'checkAmount');
+    expect(found('2 cups water'), 'onHand');
+    expect(matcher.pantryNameFor('2 cups water'), isNull, reason: 'water is not a pantry product');
+    // Not found: a different food that shares a word, or an extra word the product lacks.
+    expect(found('3 garlic cloves (minced)'), 'missing');
+    expect(found('½ teaspoon onion powder'), 'missing');
+    expect(found('1 cup rice'), 'missing');
+    expect(found('½ teaspoon smoked paprika'), 'missing');
+    expect(found('1 cup low-sodium chicken bone broth'), 'missing');
+    expect(found('4 whole cloves'), 'missing', reason: 'out of stock');
+    expect(found('1 can tuna'), 'onHand', reason: 'one can wanted, one counted');
+    expect(matcher.pantryNameFor('1 cup cold water'), isNull);
+  });
+
+  test('product and recipe words drop brands, sizes and preparation words', () {
+    expect(PantryRecipeMatcher.productWords('Great Value Italian Seasoning, 0.95 Oz', brand: 'Great Value'),
+        ['italian', 'seasoning']);
+    expect(PantryRecipeMatcher.headWord(['sea', 'salt', 'grinder']), 'salt');
+    expect(PantryRecipeMatcher.headWord(['basil', 'leaf']), 'basil');
+    expect(PantryRecipeMatcher.recipeWords('olives, pitted'), {'olive'});
+    expect(PantryRecipeMatcher.recipeWords('cloves garlic'), {'clove', 'garlic'});
+    expect(PantryRecipeMatcher.recipeWords('heaping tablespoons tomato paste'), {'tomato', 'paste'});
+  });
+
+  testWidgets('counts pantry items whose amount needs checking', (tester) async {
+    final cookbook = RecipeDatabase(sqlite3.openInMemory());
+    final pantry = PantryDatabase(sqlite3.openInMemory());
+    RecipeStore.testDatabase = cookbook;
+    PantryStore.testDatabase = pantry;
+    addTearDown(() {
+      RecipeStore.testDatabase = null;
+      PantryStore.testDatabase = null;
+      cookbook.close();
+      pantry.close();
+    });
+    pantry.put(const PantryItem(name: 'Coarse Kosher Salt', quantity: 1));
+    pantry.put(const PantryItem(name: 'Extra Light Olive Oil', quantity: 1));
+    cookbook.put(const Recipe(id: 'dressing', title: 'Dressing',
+        ingredients: ['1 tsp kosher salt', '2 tbsp olive oil', '1 lemon'], steps: ['Whisk.']).toJson());
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SingleChildScrollView(child: Cookbook()))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cook from pantry'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 of 3 ingredients on hand · 2 more in your pantry, check the amounts'), findsOneWidget);
+  });
+
   testWidgets(
       'opens pantry suggestions from Recipes and ranks a complete match first',
       (tester) async {

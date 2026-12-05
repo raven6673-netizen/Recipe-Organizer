@@ -5,12 +5,13 @@ import 'package:flutter/services.dart';
 
 import 'cooking_timer.dart';
 import 'recipe_cook_estimate.dart';
+import 'timer_alert.dart';
 
 /// A read-only cooking session. Only the step position can be saved.
 class RecipeCookPage extends StatefulWidget {
   const RecipeCookPage({
     super.key, required this.title, required this.steps, required this.ingredients,
-    this.elapsedMicros, this.initialStep = 0, this.saveStep,
+    this.elapsedMicros, this.initialStep = 0, this.saveStep, this.alert,
   });
 
   final String title;
@@ -18,6 +19,8 @@ class RecipeCookPage extends StatefulWidget {
   final int Function()? elapsedMicros;
   final int initialStep;
   final bool Function(int?)? saveStep;
+  /// Rings when the countdown reaches zero. Defaults to the device alarm.
+  final TimerAlert? alert;
 
   @override
   State<RecipeCookPage> createState() => _RecipeCookPageState();
@@ -35,10 +38,12 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
   );
   late final _reading = ValueNotifier<CookingTimerReading>(_timer.reading);
   Timer? _ticker;
+  late final TimerAlert _alert = widget.alert ?? DeviceTimerAlert();
 
   @override
   void dispose() {
     _ticker?.cancel();
+    _alert.stop();
     _reading.dispose();
     _stopwatch.stop();
     super.dispose();
@@ -50,6 +55,10 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
 
   void _publishTimer() {
     final reading = _timer.reading;
+    final wasFinished = _reading.value.phase == CookingTimerPhase.finished;
+    final finished = reading.phase == CookingTimerPhase.finished;
+    if (finished && !wasFinished) _alert.start();
+    if (!finished) _alert.stop();
     _reading.value = reading;
     if (reading.phase == CookingTimerPhase.running) {
       _ticker ??= Timer.periodic(const Duration(milliseconds: 200), (_) => _publishTimer());
@@ -90,7 +99,7 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
     if (_confirmingExit) return;
     if (!_inProgress(_timer.reading)) {
       if (finished) _saveStep(null);
-      Navigator.pop(context);
+      Navigator.pop(context, finished);
       return;
     }
     _confirmingExit = true;
@@ -117,7 +126,7 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
     _timer.clear();
     _publishTimer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Navigator.of(context).maybePop();
+      if (mounted) Navigator.of(context).maybePop(finished);
     });
   }
 
@@ -171,7 +180,7 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
               ],
             ],
           ),
-          const Text('On-screen timer only. No background alarm.'),
+          const Text('Rings and vibrates when time is up while this screen is open. No background alarm.'),
         ],
       );
     },
@@ -242,7 +251,7 @@ class _RecipeCookPageState extends State<RecipeCookPage> {
     final last = _step + 1 == _steps.length;
     return ValueListenableBuilder<CookingTimerReading>(
       valueListenable: _reading,
-      builder: (context, reading, child) => PopScope<void>(
+      builder: (context, reading, child) => PopScope<bool>(
         canPop: !_inProgress(reading),
         onPopInvokedWithResult: (popped, _) {
           if (!popped && _inProgress(reading)) _leaveCooking();

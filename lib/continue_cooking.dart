@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
 
 import 'cookbook.dart';
+import 'pantry_cooked_update.dart';
+import 'pantry_database.dart';
 import 'recipe_cook_page.dart';
 import 'recipe_database.dart';
 
 /// An offline shortcut into the active household's existing saved steps.
 class ContinueCooking extends StatefulWidget {
-  const ContinueCooking({super.key, required this.householdId, this.openDatabase});
+  const ContinueCooking({super.key, required this.householdId, this.openDatabase, this.openPantry});
 
   final int householdId;
   final Future<RecipeDatabase> Function()? openDatabase;
+  final Future<PantryDatabase> Function()? openPantry;
 
   @override
   State<ContinueCooking> createState() => _ContinueCookingState();
@@ -37,6 +40,7 @@ class _ContinueCookingState extends State<ContinueCooking> {
     if (_opening) return;
     final householdId = widget.householdId;
     setState(() => _opening = true);
+    List<String>? cooked;
     try {
       final db = await _openDatabase();
       if (!mounted || widget.householdId != householdId) return;
@@ -47,7 +51,7 @@ class _ContinueCookingState extends State<ContinueCooking> {
       final count = recipe.steps.where((s) => s.trim().isNotEmpty).length;
       final step = db.cookingStep(recipe.id, revision, count);
       if (step == null) throw StateError('Saved step no longer available');
-      await Navigator.of(context).push<void>(MaterialPageRoute(
+      final finished = await Navigator.of(context).push<bool>(MaterialPageRoute(
         builder: (_) => RecipeCookPage(
           title: recipe.title,
           steps: recipe.steps,
@@ -56,6 +60,7 @@ class _ContinueCookingState extends State<ContinueCooking> {
           saveStep: (next) => db.setCookingStep(recipe.id, revision, next),
         ),
       ));
+      if (finished == true) cooked = recipe.ingredients;
     } catch (_) {
       if (mounted && widget.householdId == householdId) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -69,6 +74,11 @@ class _ContinueCookingState extends State<ContinueCooking> {
           _bookmarks = _load();
         });
       }
+    }
+    // After the list refreshes, so a slow pantry never holds it up.
+    if (cooked != null && mounted && widget.householdId == householdId) {
+      await offerPantryUpdate(context, ingredients: cooked,
+          openPantry: widget.openPantry ?? () => PantryStore.open(householdId: householdId));
     }
   }
 
