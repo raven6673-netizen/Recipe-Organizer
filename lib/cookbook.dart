@@ -23,6 +23,7 @@ import 'recipe_pdf.dart';
 import 'recipe_lookup.dart';
 import 'recipe_pdf_reading_order.dart';
 import 'recipe_pdf_text_layer.dart';
+import 'recipe_ocr_cleanup.dart';
 import 'recipe_scan_review.dart';
 import 'package:recipe_handwriting/recipe_handwriting.dart';
 import 'website_recipe_import.dart';
@@ -882,12 +883,14 @@ class _RecipeEditorState extends State<RecipeEditor> {
     setState(() => recognizing = true);
     Directory? temporary;
     var useTranscriptionFile = false;
+    var tryHandwriting = false;
     final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       final folder = await Directory.systemTemp.createTemp('recipe_ocr_');
       temporary = folder;
       final drafts = <String>[];
       final qualities = <RecipeScanQuality>[];
+      final fixes = <List<OcrFix>>[];
       final displayTurns = List<int>.of(scanTurns);
       var length = 0;
       for (var index = 0; index < scanPages.length; index++) {
@@ -940,14 +943,16 @@ class _RecipeEditorState extends State<RecipeEditor> {
                   RecipeOcrWord(word.text, word.boundingBox),
           ]);
         }
-        length += text.length + 2;
+        final cleaned = RecipeOcrCleanup.apply(text);
+        length += cleaned.text.length + 2;
         if (length > 100000) throw const FormatException('Text exceeds limit');
-        drafts.add(text);
+        drafts.add(cleaned.text);
+        fixes.add(cleaned.fixes);
         qualities.add(quality);
       }
       if (!mounted) return;
       var acknowledged = false;
-      final reviewed = await showDialog<({String? text, bool useFile})>(context: context, builder: (context) =>
+      final reviewed = await showDialog<({String? text, bool useFile, bool tryHandwriting})>(context: context, builder: (context) =>
         StatefulBuilder(builder: (context, updateDialog) => AlertDialog(
           title: Text(handwriting ? 'Review handwritten text' : 'Review scanned text'),
           content: SizedBox(
@@ -964,6 +969,17 @@ class _RecipeEditorState extends State<RecipeEditor> {
                   Text('Page ${index + 1}', style: Theme.of(context).textTheme.titleMedium),
                   if (qualities[index].needsCare)
                     const Text('Unclear scan. Correct or transcribe this page rather than relying on the recognized text.'),
+                  if (qualities[index].needsCare && !handwriting)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: () => Navigator.pop(context, (text: null, useFile: false, tryHandwriting: true)),
+                        icon: const Icon(Icons.draw_outlined),
+                        label: const Text('Handwritten card? Try handwritten text instead'),
+                      ),
+                    ),
+                  if (fixes[index].isNotEmpty)
+                    Text(RecipeOcrCleanup.describe(fixes[index])),
                   if (displayTurns[index] != scanTurns[index])
                     const Text('The app rotated this page for recognition. Check that it is upright.'),
                   Semantics(
@@ -998,19 +1014,21 @@ class _RecipeEditorState extends State<RecipeEditor> {
           actions: [
             TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
             TextButton(
-              onPressed: () => Navigator.pop(context, (text: null, useFile: true)),
+              onPressed: () => Navigator.pop(context, (text: null, useFile: true, tryHandwriting: false)),
               child: const Text('Import transcription'),
             ),
             FilledButton(
               onPressed: acknowledged && drafts.any((page) => page.trim().isNotEmpty)
-                  ? () => Navigator.pop(context, (text: drafts.join('\n\n'), useFile: false))
+                  ? () => Navigator.pop(context, (text: drafts.join('\n\n'), useFile: false, tryHandwriting: false))
                   : null,
               child: const Text('Use reviewed text'),
             ),
           ],
         )));
       if (!mounted || reviewed == null) return;
-      if (reviewed.useFile) {
+      if (reviewed.tryHandwriting) {
+        tryHandwriting = true;
+      } else if (reviewed.useFile) {
         useTranscriptionFile = true;
       } else {
         final accepted = RecipeTextDraft.decodeSource(utf8.encode(reviewed.text ?? ''));
@@ -1046,7 +1064,10 @@ class _RecipeEditorState extends State<RecipeEditor> {
       }
     }
     if (mounted && useTranscriptionFile) await importTextFile();
+    // Runs after `recognizing` is reset; it shows the handwriting warning first.
+    if (mounted && tryHandwriting) await recognizeScan(handwriting: true);
   }
+
   bool importingWebsite = false;
   String? get _savedWebsite {
     final original = widget.recipe?.originalSource ?? '';
