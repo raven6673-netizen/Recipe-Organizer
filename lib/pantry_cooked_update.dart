@@ -28,13 +28,15 @@ List<PantryUse> pantryUsedBy(Iterable<String> ingredients, Iterable<PantryItem> 
   }
   // In recipe order, so the list reads like the ingredients.
   final order = [for (var i = 0; i < stocked.length; i++) i]..sort((a, b) {
-    final first = firstUse[PantryRecipeMatcher.nameKey(stocked[a].name)] ?? 1 << 30;
-    final second = firstUse[PantryRecipeMatcher.nameKey(stocked[b].name)] ?? 1 << 30;
+    int first0(PantryItem item) => matcher.keysOf(item).map((key) => firstUse[key] ?? 1 << 30)
+        .fold(1 << 30, (low, value) => value < low ? value : low);
+    final first = first0(stocked[a]);
+    final second = first0(stocked[b]);
     return first != second ? first.compareTo(second) : a.compareTo(b);
   });
   return [
     for (final i in order)
-      if (linesByKey[PantryRecipeMatcher.nameKey(stocked[i].name)] case final lines?)
+      if (_linesFor(matcher.keysOf(stocked[i]), linesByKey) case final lines?)
         (item: stocked[i], lines: lines),
   ];
 }
@@ -132,4 +134,9 @@ class _PantryCookedDialogState extends State<PantryCookedDialog> {
       ),
     ],
   );
+}
+
+List<String>? _linesFor(Set<String> keys, Map<String, List<String>> linesByKey) {
+  final lines = {for (final key in keys) ...?linesByKey[key]};
+  return lines.isEmpty ? null : lines.toList();
 }

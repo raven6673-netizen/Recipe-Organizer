@@ -14,6 +14,8 @@ import 'pantry_date_input.dart';
 import 'pantry_organization.dart';
 import 'recipe_lookup.dart';
 import 'pantry_database.dart';
+import 'pantry_food_type.dart';
+import 'pantry_food_type_dialog.dart';
 import 'pantry_date_scan.dart';
 import 'dietary_preferences.dart';
 import 'dietary_symbols.dart';
@@ -162,6 +164,35 @@ class _PantryState extends State<Pantry> {
         ),
       );
       if (mounted && selected != null) await _edit(item: selected);
+    }
+  }
+
+  /// Brands across the pantry, so "Mccormick" is removed from a name even
+  /// where that item has no brand saved.
+  Set<String> get _brands => {
+    for (final item in _items)
+      if (item.brand.trim().isNotEmpty) item.brand,
+  };
+
+  Future<void> _editFoodType(PantryItem item, PantryFoodType? current) async {
+    if (item.id == null || _removing) return;
+    final choice = await showDialog<FoodTypeChoice>(
+      context: context,
+      builder: (_) => FoodTypeDialog(itemName: item.name, current: current),
+    );
+    if (!mounted || choice == null) return;
+    try {
+      final db = await PantryStore.open(householdId: widget.householdId);
+      db.setFoodType(item.id!, switch (choice) {
+        SetFoodType(:final type) => type,
+        AutomaticFoodType() => '',
+      });
+      await _load();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not save what this item counts as.')));
+      }
     }
   }
 
@@ -556,6 +587,7 @@ class _PantryState extends State<Pantry> {
       groups.putIfAbsent(label, () => []).add(item);
     }
     final headings = groups.keys.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final brands = _brands;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (!widget.reviewOnly) ...[
         FilledButton.icon(onPressed: _removing || _selecting ? null : _addItem,
@@ -634,13 +666,15 @@ class _PantryState extends State<Pantry> {
                 _group == _Group.category ? 'Uncategorized' : 'No location',
                 style: Theme.of(context).textTheme.titleMedium)),
         for (final item in groups[heading]!)
-          _shelfCard(context, item, watched, now),
+          _shelfCard(context, item, watched, now, brands),
       ],
     ]);
   }
 
-  Widget _shelfCard(BuildContext context, PantryItem item, Set<DietaryWatch> watched, DateTime now) {
+  Widget _shelfCard(BuildContext context, PantryItem item, Set<DietaryWatch> watched, DateTime now,
+      Set<String> brands) {
     final theme = Theme.of(context);
+    final foodType = PantryFoodTypes.of(item, knownBrands: brands);
     final expiry = item.expiryOn(now);
     final red = theme.colorScheme.error;
     final nutrition = item.displayedLabel(PantryLabelField.nutrition);
@@ -673,6 +707,27 @@ class _PantryState extends State<Pantry> {
               Text(item.name, style: theme.textTheme.titleMedium?.copyWith(
                 color: expiry == PantryExpiry.past ? red : null,
               )),
+              if (item.brand.trim().isNotEmpty)
+                Text(item.brand.trim(), style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w500,
+                )),
+              if (foodType != null)
+                InkWell(
+                  key: ValueKey('food-type-${item.id}'),
+                  onTap: _removing || _selecting || widget.reviewOnly ? null : () => _editFoodType(item, foodType),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Flexible(child: Text(foodTypeLine(foodType),
+                          style: TextStyle(color: theme.colorScheme.primary))),
+                      if (!_selecting && !widget.reviewOnly) ...[
+                        const SizedBox(width: 4),
+                        Icon(Icons.edit_outlined, size: 16, color: theme.colorScheme.primary,
+                            semanticLabel: 'Change what ${item.name} counts as'),
+                      ],
+                    ]),
+                  ),
+                ),
               if (item.packageSize.isNotEmpty) Text('Container size: ${item.packageSize}'),
               Text('On shelf: ${item.displayQuantity}'),
               if (item.quantity == 0) const Row(children: [

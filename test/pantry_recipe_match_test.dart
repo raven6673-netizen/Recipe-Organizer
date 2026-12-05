@@ -57,6 +57,7 @@ void main() {
       const PantryItem(name: 'Rice flour', quantity: 1),
       const PantryItem(name: 'Chicken Broth Classic', quantity: 1),
       const PantryItem(name: 'Whole Cloves', quantity: 0),
+      const PantryItem(name: 'Wild Caught Light Tuna in Water', quantity: 1),
     ], DateTime(2026, 12, 5));
     String found(String line) => matcher.match([line]).single.status.name;
     // Found: every word of the line is in the product, and they share the main word.
@@ -68,6 +69,7 @@ void main() {
     expect(found('¼ cup julienned fresh basil or chopped Italian parsley'), 'checkAmount');
     expect(found('1 cup chicken broth'), 'checkAmount');
     expect(found('2 cups water'), 'onHand');
+    expect(matcher.pantryNameFor('2 cups water'), isNull, reason: 'water is not a pantry product');
     // Not found: a different food that shares a word, or an extra word the product lacks.
     expect(found('3 garlic cloves (minced)'), 'missing');
     expect(found('½ teaspoon onion powder'), 'missing');
@@ -75,6 +77,8 @@ void main() {
     expect(found('½ teaspoon smoked paprika'), 'missing');
     expect(found('1 cup low-sodium chicken bone broth'), 'missing');
     expect(found('4 whole cloves'), 'missing', reason: 'out of stock');
+    expect(found('1 can tuna'), 'onHand', reason: 'one can wanted, one counted');
+    expect(matcher.pantryNameFor('1 cup cold water'), isNull);
   });
 
   test('product and recipe words drop brands, sizes and preparation words', () {

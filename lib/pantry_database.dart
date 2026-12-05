@@ -34,7 +34,7 @@ class PantryItem {
   const PantryItem({this.id, required this.name, required this.quantity,
     this.unit = '', this.location = '', this.expiry, this.barcode, this.packageSize = '', this.brand = '',
     this.manufacturerUrl = '', this.manufacturerLabel = const {}, this.printedLabel = const {},
-    this.catalogTitle = '', this.category = '', this.webReviewPending = false});
+    this.catalogTitle = '', this.category = '', this.webReviewPending = false, this.foodType = ''});
 
   final int? id;
   final String name, unit, location, packageSize, brand, manufacturerUrl;
@@ -43,6 +43,9 @@ class PantryItem {
   final Map<PantryLabelField, String> printedLabel, manufacturerLabel;
   final String catalogTitle, category;
   final bool webReviewPending;
+  /// What the household says this product is for recipes ("black pepper").
+  /// Empty means the app works it out; see PantryFoodTypes.
+  final String foodType;
 
   /// Keep both saved sources intact. A package scan can cover only one panel,
   /// so resolve Nutrition Facts and ingredients separately.
@@ -146,6 +149,9 @@ class PantryDatabase {
       if (!columns.contains('category')) {
         database.execute("ALTER TABLE pantry_items ADD COLUMN category TEXT NOT NULL DEFAULT ''");
       }
+      if (!columns.contains('food_type')) {
+        database.execute("ALTER TABLE pantry_items ADD COLUMN food_type TEXT NOT NULL DEFAULT ''");
+      }
       if (!columns.contains('web_review_pending')) {
         database.execute('ALTER TABLE pantry_items ADD COLUMN web_review_pending INTEGER NOT NULL DEFAULT 0');
         database.execute("""
@@ -183,6 +189,17 @@ class PantryDatabase {
   }
 
   final Database database;
+
+  /// Saves what the household says an item is for recipes. Empty clears
+  /// it, so the app works it out again. Only this column changes, and
+  /// put() never writes it, so editing the item keeps the correction.
+  void setFoodType(int id, String foodType) {
+    final value = foodType.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (value.length > 60 || RegExp(r'[\x00-\x1f\x7f]').hasMatch(value)) {
+      throw const FormatException('Invalid food type.');
+    }
+    database.execute('UPDATE pantry_items SET food_type=? WHERE id=?', [value, id]);
+  }
 
   /// Lowers one item's count by [by], never below zero. Only the quantity
   /// changes. Returns false if the item is gone or already at zero.
@@ -328,7 +345,7 @@ class PantryDatabase {
   }
 
   List<PantryItem> _items([String? key]) => database.select(
-    'SELECT id,name,quantity,unit,location,expiry,barcode,package_size,brand,manufacturer_url,manufacturer_label,printed_label,catalog_title,category,web_review_pending FROM pantry_items'
+    'SELECT id,name,quantity,unit,location,expiry,barcode,package_size,brand,manufacturer_url,manufacturer_label,printed_label,catalog_title,category,web_review_pending,food_type FROM pantry_items'
     '${key == null ? '' : ' WHERE barcode_key=?'} ORDER BY name COLLATE NOCASE,id',
     key == null ? [] : [key],
   ).map((row) => PantryItem(
@@ -347,6 +364,7 @@ class PantryDatabase {
     catalogTitle: row['catalog_title'] as String,
     category: row['category'] as String,
     webReviewPending: row['web_review_pending'] == 1,
+    foodType: row['food_type'] as String,
   )).toList();
 
   void organize(Set<int> ids, {String? location, String? category}) {
