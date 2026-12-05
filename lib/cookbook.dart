@@ -8,6 +8,7 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:file_selector/file_selector.dart';
 import 'package:image_picker/image_picker.dart' as camera;
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
+import 'base64_image_cache.dart';
 import 'dietary_preferences.dart';
 import 'local_households.dart';
 import 'dietary_symbols.dart';
@@ -41,6 +42,14 @@ class Recipe {
   Map<String, Object> toJson() => {'id': id, 'title': title, 'ingredients': ingredients, 'steps': steps, 'favorite': favorite, 'servings': servings, 'prepMinutes': prepMinutes, 'cookMinutes': cookMinutes, 'category': category, 'notes': notes, 'photoBase64': photoBase64, 'originalSource': originalSource, 'sourceImageBase64': sourceImageBase64, 'sourceImageExtraBase64': sourceImageExtraBase64, 'sourceImageQuarterTurns': sourceImageQuarterTurns, 'sourcePdfBase64': sourcePdfBase64};
   factory Recipe.fromJson(Map<String, dynamic> json) => Recipe(id: json['id'] as String, title: json['title'] as String, ingredients: List<String>.from(json['ingredients'] as List), steps: List<String>.from(json['steps'] as List), favorite: json['favorite'] as bool, servings: json['servings'] as int? ?? 0, prepMinutes: json['prepMinutes'] as int? ?? 0, cookMinutes: json['cookMinutes'] as int? ?? 0, category: json['category'] as String? ?? '', notes: json['notes'] as String? ?? '', photoBase64: json['photoBase64'] as String? ?? '', originalSource: json['originalSource'] as String? ?? '', sourceImageBase64: json['sourceImageBase64'] as String? ?? '', sourceImageExtraBase64: List<String>.from(json['sourceImageExtraBase64'] as List? ?? const []), sourceImageQuarterTurns: List<int>.from(json['sourceImageQuarterTurns'] as List? ?? const []), sourcePdfBase64: json['sourcePdfBase64'] as String? ?? '');
   Recipe toggleFavorite() => Recipe(id: id, title: title, ingredients: ingredients, steps: steps, favorite: !favorite, servings: servings, prepMinutes: prepMinutes, cookMinutes: cookMinutes, category: category, notes: notes, photoBase64: photoBase64, originalSource: originalSource, sourceImageBase64: sourceImageBase64, sourceImageExtraBase64: sourceImageExtraBase64, sourceImageQuarterTurns: sourceImageQuarterTurns, sourcePdfBase64: sourcePdfBase64);
+}
+
+/// Shows a base64 attachment without decoding it again on every rebuild.
+Widget _base64Image(String base64, {required double height, required String unavailable, int? cacheWidth}) {
+  final bytes = Base64ImageCache.shared.bytes(base64);
+  if (bytes == null) return Text(unavailable);
+  return Image.memory(bytes, height: height, cacheWidth: cacheWidth, fit: BoxFit.contain,
+      errorBuilder: (_, __, ___) => Text(unavailable));
 }
 
 class RecipePdfSource {
@@ -500,14 +509,11 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
   }
 
   Widget? _cover() {
-    if (_recipe.photoBase64.isEmpty) return null;
-    try {
-      return Image.memory(base64Decode(_recipe.photoBase64), height: 220,
-          width: double.infinity, fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => const Text('Cover photo unavailable'));
-    } on FormatException {
-      return null;
-    }
+    final bytes = Base64ImageCache.shared.bytes(_recipe.photoBase64);
+    if (bytes == null) return null;
+    return Image.memory(bytes, height: 220,
+        width: double.infinity, fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => const Text('Cover photo unavailable'));
   }
 
   Widget _section(BuildContext context, String title, List<Widget> children) => Card(
@@ -965,8 +971,8 @@ class _RecipeEditorState extends State<RecipeEditor> {
                     image: true,
                     child: RotatedBox(
                       quarterTurns: displayTurns[index],
-                      child: Image.memory(base64Decode(scanPages[index]), height: 146,
-                          cacheWidth: 720, fit: BoxFit.contain),
+                      child: _base64Image(scanPages[index], height: 146,
+                          cacheWidth: 720, unavailable: 'Scan unavailable'),
                     ),
                   ),
                   TextFormField(
@@ -1184,7 +1190,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
     appBar: AppBar(title: Text(widget.recipe == null ? 'New recipe' : 'Edit recipe')),
     body: SingleChildScrollView(padding: const EdgeInsets.all(24), child: Form(key: form, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       TextFormField(controller: title, decoration: const InputDecoration(labelText: 'Recipe name'), validator: (v) => (v ?? '').trim().isEmpty ? 'Enter a recipe name' : null),
-      if (photoBase64.isNotEmpty) Image.memory(base64Decode(photoBase64), height: 150, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Text('Photo unavailable')),
+      if (photoBase64.isNotEmpty) _base64Image(photoBase64, height: 150, unavailable: 'Photo unavailable'),
       TextButton(onPressed: pickPhoto, child: Text(photoBase64.isEmpty ? 'Add cover photo' : 'Replace cover photo')),
       if (photoBase64.isNotEmpty) TextButton(onPressed: () => setState(() => photoBase64 = ''), child: const Text('Remove recipe photo')),
       const Padding(
@@ -1200,8 +1206,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
                 Text('Page ${index + 1}'),
                 RotatedBox(
                   quarterTurns: scanTurns[index],
-                  child: Image.memory(base64Decode(scanPages[index]), height: 200, fit: BoxFit.contain,
-                      errorBuilder: (_, error, stack) => const Text('Scan unavailable')),
+                  child: _base64Image(scanPages[index], height: 200, unavailable: 'Scan unavailable'),
                 ),
                 Wrap(children: [
                   TextButton(
