@@ -283,6 +283,16 @@ class _CookbookState extends State<Cookbook> {
   }
 }
 
+/// "3 of 5 ingredients on hand · 1 more in your pantry, check the amount".
+String _pantrySummary(_PantrySuggestion match) {
+  if (match.ready) return 'All ingredients on hand';
+  final found = match.ingredients.length - match.onHand - match.missing;
+  final onHand = '${match.onHand} of ${match.ingredients.length} ingredients on hand';
+  if (found == 0) return onHand;
+  return '$onHand · $found more in your pantry, check the '
+      '${found == 1 ? 'amount' : 'amounts'}';
+}
+
 class _PantrySuggestion {
   _PantrySuggestion(this.recipe, this.ingredients)
       : onHand = ingredients.where((item) => item.status == PantryIngredientStatus.onHand).length,
@@ -391,9 +401,7 @@ class _CookFromPantryPageState extends State<_CookFromPantryPage> {
               final watches = DietaryScope.selection(context);
               return Card(child: ExpansionTile(
                 title: Text(match.recipe.title),
-                subtitle: Text(match.ready
-                    ? 'All ingredients on hand'
-                    : '${match.onHand} of ${match.ingredients.length} ingredients on hand'),
+                subtitle: Text(_pantrySummary(match)),
                 children: [
                   if (watches.isNotEmpty)
                     DietaryBadges(checks: _recipeChecks(watches, match.recipe)

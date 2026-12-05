@@ -87,6 +87,28 @@ void main() {
     expect(PantryRecipeMatcher.recipeWords('heaping tablespoons tomato paste'), {'tomato', 'paste'});
   });
 
+  testWidgets('counts pantry items whose amount needs checking', (tester) async {
+    final cookbook = RecipeDatabase(sqlite3.openInMemory());
+    final pantry = PantryDatabase(sqlite3.openInMemory());
+    RecipeStore.testDatabase = cookbook;
+    PantryStore.testDatabase = pantry;
+    addTearDown(() {
+      RecipeStore.testDatabase = null;
+      PantryStore.testDatabase = null;
+      cookbook.close();
+      pantry.close();
+    });
+    pantry.put(const PantryItem(name: 'Coarse Kosher Salt', quantity: 1));
+    pantry.put(const PantryItem(name: 'Extra Light Olive Oil', quantity: 1));
+    cookbook.put(const Recipe(id: 'dressing', title: 'Dressing',
+        ingredients: ['1 tsp kosher salt', '2 tbsp olive oil', '1 lemon'], steps: ['Whisk.']).toJson());
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: SingleChildScrollView(child: Cookbook()))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cook from pantry'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 of 3 ingredients on hand · 2 more in your pantry, check the amounts'), findsOneWidget);
+  });
+
   testWidgets(
       'opens pantry suggestions from Recipes and ranks a complete match first',
       (tester) async {
