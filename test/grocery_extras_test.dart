@@ -6,6 +6,9 @@ import 'package:recipe_organizer/meal_plan.dart';
 import 'package:recipe_organizer/pantry_database.dart';
 import 'package:recipe_organizer/pantry_printed_label.dart';
 import 'package:recipe_organizer/recipe_database.dart';
+import 'package:recipe_organizer/dietary_watch.dart';
+import 'package:recipe_organizer/grocery_store_review.dart';
+import 'package:recipe_organizer/pantry_manufacturer_import.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 const out = PantryItem(
@@ -108,4 +111,37 @@ void main() {
     expect((await store.load(monday)).extras.single.text, label);
     expect(p.load().singleWhere((item) => item.name == out.name).quantity, 0);
   });
+  testWidgets('store review hides household warnings and keeps missing labels unknown', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(660, 1280);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    PantryManufacturerImport.testFetch = (page) async => page.path.endsWith('flagged')
+        ? '<h1>Flagged sauce</h1><h2>Allergens</h2><p>May contain: Milk.</p>'
+        : '<script type="application/ld+json">{"@type":"Product","name":"Sauce with no label"}</script>';
+    addTearDown(() => PantryManufacturerImport.testFetch = null);
+    await tester.pumpWidget(const MaterialApp(home: GroceryStoreReview(
+      ingredient: '2 cups sauce',
+      watches: {DietaryWatch.dairy},
+    )));
+    Future<void> check(String url) async {
+      final input = find.widgetWithText(TextField, 'Exact store product page URL');
+      await tester.ensureVisible(input);
+      await tester.enterText(input, url);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Check listing'));
+      await tester.pumpAndSettle();
+    }
+    await check('https://grocer.example/products/flagged');
+    expect(find.text('Flagged sauce'), findsNothing);
+    expect(find.text('Show flagged listings (1)'), findsOneWidget);
+    await check('https://grocer.example/products/unknown');
+    expect(find.text('Sauce with no label'), findsOneWidget);
+    expect(find.text('No dairy-free claim recorded'), findsOneWidget);
+    await tester.tap(find.text('Show flagged listings (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Flagged sauce'), findsOneWidget);
+    expect(find.text('Dairy / milk: warning flagged'), findsOneWidget);
+  });
+
 }

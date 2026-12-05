@@ -18,7 +18,28 @@ void main() {
     expect(read('Sell by 01/04/27'), ['2027-01-04', '2027-04-01']);
     expect(read('31.12.2027'), ['2027-12-31']);
     expect(read('MFG 2026-02-03 EXP 2027-04-05'), ['2027-04-05']);
-    expect(PantryDateScan.candidates('Best by 2027-12-31').single.kind, 'Best before');
+    expect(PantryDateScan.candidates('Best by 2027-12-31').single.kind,
+        'Best before');
+  });
+
+  test('reads faint and wrapped stamps while keeping compact lots out', () {
+    expect(read('BBE: 2028–O2–29'), ['2028-02-29']);
+    expect(read('EXP 12/\n31/2027 LOT 543'), ['2027-12-31']);
+    expect(read('BEST USED BY 2027 12 31'), ['2027-12-31']);
+    expect(read('EXP 123127'), ['2027-12-31']);
+    expect(read('EXP 010427'), ['2027-01-04', '2027-04-01']);
+    expect(read('LOT 123127'), isEmpty);
+    expect(read('EXP\nMFG 123127'), isEmpty);
+  });
+
+  test('reads named stamps next to the printing codes seen on packages', () {
+    expect(
+        read('BEST IF USED BY SEP1627MUF 06:30 L06 60724 3'), ['2027-09-16']);
+    expect(read('BEST BEFORE:MAR/02/2027'), ['2027-03-02']);
+    expect(read('AUG 23 2028 CSP 06246'), ['2028-08-23']);
+    expect(read('BEST IF USED BY\n07 DEC 2027 ST'), ['2027-12-07']);
+    expect(read('A L2009 BBD:03.31.2026'), ['2026-03-31']);
+    expect(read('MFG AUG 23 2028 CSP'), isEmpty);
   });
 
   test('requires a complete valid date and skips manufacture and lot text', () {
@@ -39,7 +60,8 @@ void main() {
     }
   });
 
-  testWidgets('scanned expiry changes only after date choice and Save item', (tester) async {
+  testWidgets('scanned expiry changes only after date choice and Save item',
+      (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(560, 1050);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -53,8 +75,10 @@ void main() {
       PantryLabelScanner.testCapture = null;
       db.close();
     });
-    db.put(const PantryItem(name: 'Example sauce', quantity: 1, expiry: '2027-02-01'));
-    await tester.pumpWidget(const MaterialApp(home: Scaffold(
+    db.put(const PantryItem(
+        name: 'Example sauce', quantity: 1, expiry: '2027-02-01'));
+    await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
       body: SingleChildScrollView(child: Pantry()),
     )));
     await tester.pumpAndSettle();
@@ -66,8 +90,9 @@ void main() {
     }
 
     Finder inReview(String label) => find.descendant(
-      of: find.byType(PantryDateReview), matching: find.text(label),
-    );
+          of: find.byType(PantryDateReview),
+          matching: find.text(label),
+        );
 
     await tap(find.text('Example sauce'));
     await tap(find.text('Scan date'));
@@ -82,10 +107,8 @@ void main() {
     expect(find.textContaining('No complete date was found'), findsOneWidget);
     expect(find.text('Use date'), findsNothing);
     expect(find.text('Pick manually'), findsOneWidget);
-    await tap(inReview('Cancel'));
-
     scan = 'EXP 01/04/27';
-    await tap(find.text('Scan date'));
+    await tap(inReview('Scan again'));
     await tap(find.textContaining('April 1, 2027'));
     await tap(use);
     expect(db.load().single.expiry, '2027-02-01');

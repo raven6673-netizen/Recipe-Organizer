@@ -958,27 +958,33 @@ class _PantryEditorState extends State<_PantryEditor> {
     setState(() { _expiry = value; _dateMessage = null; });
   }
 
-  Future<void> _scanDate() async {
+  Future<void> _scanDate({bool fromGallery = false}) async {
     if (_saving || _lookingUp || _readingLabel) return;
     setState(() {
       _readingLabel = true;
       _dateMessage = null;
     });
     try {
-      final capture = await PantryLabelScanner.capture();
-      if (!mounted || capture == null) return;
-      final result = await showDialog<PantryDateReviewResult>(
-        context: context,
-        builder: (_) => PantryDateReview(recognized: capture.text, currentDate: _expiry),
-      );
-      if (!mounted || result == null) return;
-      if (result.manual) {
-        await _typeDate();
-      } else if (result.date != null) {
-        setState(() {
-          _expiry = result.date;
-          _dateMessage = 'Date added to the draft. Save the item to keep it.';
-        });
+      while (mounted) {
+        final capture = await PantryLabelScanner.capture(
+          fromGallery: fromGallery, finePrint: true,
+        );
+        if (!mounted || capture == null) return;
+        final result = await showDialog<PantryDateReviewResult>(
+          context: context,
+          builder: (_) => PantryDateReview(recognized: capture.text, currentDate: _expiry),
+        );
+        if (!mounted || result == null) return;
+        if (result.retry) continue;
+        if (result.manual) {
+          await _typeDate();
+        } else if (result.date != null) {
+          setState(() {
+            _expiry = result.date;
+            _dateMessage = 'Date added to the draft. Save the item to keep it.';
+          });
+        }
+        break;
       }
     } catch (_) {
       if (mounted) {
@@ -1334,6 +1340,13 @@ class _PantryEditorState extends State<_PantryEditor> {
                 onPressed: _saving || _readingLabel || _lookingUp ? null : _scanDate,
                 icon: const Icon(Icons.document_scanner_outlined),
                 label: const Text('Scan date'),
+              ),
+            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+              IconButton(
+                onPressed: _saving || _readingLabel || _lookingUp
+                    ? null : () => _scanDate(fromGallery: true),
+                tooltip: 'Read date from photo',
+                icon: const Icon(Icons.photo_library_outlined),
               ),
             if (_expiry != null)
               TextButton(

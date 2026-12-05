@@ -1,8 +1,12 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:image/image.dart' as image;
 import 'package:image_picker/image_picker.dart';
+
+import 'pantry_date_scan.dart';
 
 import 'pantry_nutrition.dart';
 import 'pantry_nutrition_rows.dart';
@@ -105,6 +109,7 @@ class PantryLabelScanner {
   static Future<({String text, String? alignedNutrition})?> capture({
     bool alignNutrition = false,
     bool fromGallery = false,
+    bool finePrint = false,
   }) async {
     final override = testCapture;
     if (override != null) {
@@ -113,15 +118,23 @@ class PantryLabelScanner {
     }
     final photo = await ImagePicker().pickImage(
       source: fromGallery ? ImageSource.gallery : ImageSource.camera,
-      maxWidth: 2400,
-      maxHeight: 2400,
-      imageQuality: 88,
+      maxWidth: finePrint ? 4000 : 2400,
+      maxHeight: finePrint ? 4000 : 2400,
+      imageQuality: finePrint ? 100 : 88,
     );
     if (photo == null) return null;
     final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       final input = InputImage.fromFilePath(photo.path);
       final result = await recognizer.processImage(input);
+      if (finePrint && PantryDateScan.candidates(result.text).isEmpty) {
+        try {
+          final alternate = await _retryDatePhoto(photo, recognizer);
+          return (text: alternate ?? result.text, alignedNutrition: null);
+        } on Exception {
+          return (text: result.text, alignedNutrition: null);
+        }
+      }
       String? aligned;
       if (alignNutrition) {
         final ordered = PantryNutritionTable.alignLines([
@@ -146,6 +159,35 @@ class PantryLabelScanner {
       }
     }
   }
+
+  static Future<String?> _retryDatePhoto(
+    XFile photo, TextRecognizer recognizer,
+  ) async {
+    final bytes = await photo.readAsBytes();
+    final directory = await Directory.systemTemp.createTemp('pantry-date-');
+    final rotated = File('${directory.path}/date.jpg');
+    try {
+      for (final angle in [90, 270, 180, 0]) {
+        final corrected = await compute(_datePhotoVariant, (bytes, angle));
+        if (corrected == null) break;
+        await rotated.writeAsBytes(corrected);
+        final result = await recognizer.processImage(InputImage.fromFilePath(rotated.path));
+        if (PantryDateScan.candidates(result.text).isNotEmpty) return result.text;
+      }
+    } finally {
+      await directory.delete(recursive: true);
+    }
+    return null;
+  }
+}
+
+Uint8List? _datePhotoVariant((Uint8List, int) input) {
+  final decoded = image.decodeImage(input.$1);
+  if (decoded == null) return null;
+  final oriented = image.bakeOrientation(decoded);
+  final rotated = input.$2 == 0 ? oriented : image.copyRotate(oriented, angle: input.$2);
+  final enhanced = image.contrast(image.grayscale(rotated), contrast: 125);
+  return image.encodeJpg(enhanced, quality: 95);
 }
 
 class PantryLabelReview extends StatefulWidget {

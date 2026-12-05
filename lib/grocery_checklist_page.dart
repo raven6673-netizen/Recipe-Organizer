@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'dietary_preferences.dart';
 import 'grocery_checklist.dart';
+import 'grocery_store_review.dart';
 
 class GroceryChecklistPage extends StatefulWidget {
   const GroceryChecklistPage({super.key, required this.monday, required this.store});
@@ -98,6 +100,19 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
     await widget.store.mark(widget.monday, item.key, checked);
     return null;
   });
+
+  void _checkStores(String ingredient) {
+    final watches = DietaryScope.selection(context);
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+      GroceryStoreReview(ingredient: ingredient, watches: watches),
+    ));
+  }
+
+  Widget _storeButton(String ingredient) => IconButton(
+    tooltip: 'Check stores for $ingredient',
+    icon: const Icon(Icons.storefront_outlined),
+    onPressed: () => _checkStores(ingredient),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -222,6 +237,7 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
                             }),
                           ),
                         ),
+                        _storeButton(item.text),
                         IconButton(
                           tooltip: 'Remove ${item.text} from checklist',
                           icon: const Icon(Icons.close),
@@ -245,16 +261,20 @@ class _GroceryChecklistPageState extends State<GroceryChecklistPage> {
                   const Text('No ingredients yet. Schedule a recipe with ingredients in Planner.'),
                 if (visibleLines.isNotEmpty) ...[
                   for (final item in visibleLines)
-                    CheckboxListTile(
-                      key: ValueKey(item.key),
-                      title: Text(item.text),
-                      subtitle: Text([
-                        if (item.uses > 1) '${item.uses} uses',
-                        ...item.recipes,
-                      ].join(' · ')),
-                      contentPadding: EdgeInsets.zero,
-                      value: item.checked,
-                      onChanged: _busy ? null : (checked) => _mark(item, checked == true),
+                    Row(
+                      children: [
+                        Expanded(child: CheckboxListTile(
+                          key: ValueKey(item.key),
+                          title: Text(item.text),
+                          subtitle: Text([
+                            if (item.uses > 1) '${item.uses} uses',
+                            ...item.recipes,
+                          ].join(' · ')),
+                          value: item.checked,
+                          onChanged: _busy ? null : (checked) => _mark(item, checked == true),
+                        )),
+                        _storeButton(item.text),
+                      ],
                     ),
                 ],
               ],
