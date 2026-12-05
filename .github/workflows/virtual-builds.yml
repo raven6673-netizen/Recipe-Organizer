@@ -5,6 +5,7 @@ on:
     paths:
       - 'lib/**'
       - 'packages/recipe_handwriting/**'
+      - 'packages/kitchen_alarm/**'
       - 'test/**'
       - 'tool/**'
       - 'pubspec.yaml'
