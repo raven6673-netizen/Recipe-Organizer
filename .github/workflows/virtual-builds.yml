@@ -59,9 +59,14 @@ jobs:
             echo "::warning::ANDROID_DEBUG_KEYSTORE_BASE64 is not available; this APK gets a one-off debug key."
             exit 0
           fi
-          mkdir -p ~/.android
-          printf '%s' "$DEBUG_KEYSTORE" | base64 -d > ~/.android/debug.keystore
-          chmod 600 ~/.android/debug.keystore
+          echo "Before: ANDROID_USER_HOME=${ANDROID_USER_HOME:-unset} ANDROID_SDK_HOME=${ANDROID_SDK_HOME:-unset} ANDROID_PREFS_ROOT=${ANDROID_PREFS_ROOT:-unset}"
+          mkdir -p "$HOME/.android"
+          printf '%s' "$DEBUG_KEYSTORE" | base64 -d > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
+          # Fail here, not after the build, if Java cannot read the key.
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | tail -1
+          # The Android Gradle plugin looks for debug.keystore in ANDROID_USER_HOME first.
+          echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
       - name: Build Android APK with bounded rate-limit retry
         if: matrix.platform == 'android'
         shell: bash
