@@ -321,10 +321,18 @@ class LivePageReader {
     final a = LiveText.key(longer.consensus), b = LiveText.key(shorter.consensus);
     if (a.length <= b.length || longer.seen < 3) return false;
     if (a.contains(b)) return true;
-    // Every word of the shorter read is in the longer one, misreads aside
-    // ("Butter, Guar Gum, Soy" in "Buttermilk*, Butter, Guar Gum, Soy").
-    final words = a.split(' ');
-    return b.split(' ').every((word) => words.any((other) => LiveText.similarity(other, word) >= 0.75));
+    return _covers(longer.consensus, shorter.consensus);
+  }
+
+  /// Whether every word of [shorter] is in [longer], misreads aside
+  /// ("Butter, Guar Gum, Soy" in "Buttermilk*, Butter, Guar Gum, Soy"), a
+  /// word cut off at the frame's edge counting as the word it begins
+  /// ("Potassium Chlor" in "Potassium Chloride, Chicken Fat").
+  static bool _covers(String longer, String shorter) {
+    final words = _bareWords(longer), parts = _bareWords(shorter);
+    if (parts.isEmpty || parts.length > words.length) return false;
+    return parts.every((part) => words.any(
+        (word) => LiveText.similarity(word, part) >= 0.75 || (word.length > part.length && word.startsWith(part))));
   }
 
   _Track? _best(LiveLine line, bool Function(_Track) allowed, {required double minimum}) {
@@ -404,7 +412,10 @@ class LivePageReader {
     final first = _bareWords(a), second = _bareWords(b);
     if (first.isEmpty || second.isEmpty) return false;
     final (short, long) = first.length <= second.length ? (first, second) : (second, first);
-    final shared = short.where((word) => long.any((other) => LiveText.similarity(other, word) >= 0.6)).length;
+    final shared = short
+        .where((word) => long.any((other) =>
+            LiveText.similarity(other, word) >= 0.6 || (other.length > word.length && other.startsWith(word))))
+        .length;
     // One garbled word ("ROina wheat, egg" under "(semolina wheat, egg")
     // still marks the same print.
     return shared >= (short.length * 2 / 3).ceil();
@@ -420,6 +431,13 @@ class LivePageReader {
   /// The page as text: paragraph by paragraph, as the recognizer grouped
   /// them, joining lines that sit side by side within a paragraph.
   String get text => [for (final block in blocksOf(lines)) rowsOf(block).join('\n')].join('\n');
+
+  /// An "Ingredients" heading at the start of a line, allowing the
+  /// misreads seen on cans ("Ingredlents:", "lngredients", "1NGREDIENTS").
+  static final ingredientsHeading = RegExp(
+    r'^\W*[il1|!]?n[gq][rn][eéc]d[il1|!]?[eéc]?n[tf]s?\b',
+    caseSensitive: false,
+  );
 
   static final _allergens = RegExp(r'^\W*contains\b', caseSensitive: false);
   // "DIST. BY", misread as "LST. BY" or "UST. BY", or an address line
@@ -502,15 +520,44 @@ class LivePageReader {
     final doubled = <LiveResultLine>{};
     for (final (i, a) in picked.indexed) {
       for (final b in picked.skip(i + 1)) {
-        if (identical(a, start) || identical(b, start) || doubled.contains(a) || doubled.contains(b)) continue;
-        // Rows of one column never share most of their height, whatever
-        // was read in them ("Mod Fed Food Starch." over "Modified Food
-        // Starch."); a lighter overlap needs matching words.
+        if (doubled.contains(a) || doubled.contains(b)) continue;
+        // Two reads of one row overlap and share most words ("Mod Fed Food
+        // Starch." and "Modified Food Starch."). Rows that only overlap
+        // are kept: a moving camera can set two real rows close together.
         final overlap = a.box.verticalOverlap(b.box);
-        // An unconfirmed scrap on a confirmed row ("bofed" on "Modified
-        // Food Starch") is a misread of part of it.
-        final scrap = overlap >= 0.5 && a.settled != b.settled;
-        if (!scrap && (overlap < 0.4 || (overlap < 0.8 && !_related(a.text, b.text)))) continue;
+        // A short piece on a fuller row is a misread of part of it: an
+        // unconfirmed one ("bofed" on "Modified Food Starch", "Nen let,
+        // Egg" on "Chicken Meat, Egg Noodle"), or a confirmed one that
+        // shares a word ("Onion F" on "Onion Powder, Chicken").
+        bool scrapOf(LiveResultLine piece, LiveResultLine row) {
+          final words = _bareWords(piece.text), others = _bareWords(row.text);
+          if (identical(piece, start) || words.isEmpty || piece.text.length >= row.text.length) return false;
+          if (!piece.settled) return words.length <= 3;
+          // One word lying across most of a fuller row ("Bterm" on
+          // "Buttermilk, Butter") is part of it, however badly read.
+          if (words.length == 1 && overlap >= 0.8) return true;
+          return words.length <= 2 &&
+              words.any((word) => others.any((other) =>
+                  LiveText.similarity(other, word) >= 0.6 || (other.length > word.length && other.startsWith(word))));
+        }
+
+        final scrap = overlap >= 0.5 && (scrapOf(a, b) || scrapOf(b, a));
+        if (!scrap && (overlap < 0.4 || !_related(a.text, b.text))) continue;
+        // The heading line is never the one dropped.
+        if (identical(a, start) || identical(b, start)) {
+          doubled.add(identical(a, start) ? b : a);
+          continue;
+        }
+        // A read that holds all of the other one and more ("Oil, Salt,
+        // Sugar…" over "Oil, S") wins, confirmed or not.
+        if (a.text.length > b.text.length && _covers(a.text, b.text)) {
+          doubled.add(b);
+          continue;
+        }
+        if (b.text.length > a.text.length && _covers(b.text, a.text)) {
+          doubled.add(a);
+          continue;
+        }
         final first = rank(a), second = rank(b);
         doubled.add(first != second ? (first > second ? b : a) : (a.text.length >= b.text.length ? b : a));
       }

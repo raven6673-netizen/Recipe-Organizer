@@ -21,7 +21,6 @@ class _PantrySweepPageState extends State<PantrySweepPage> with WidgetsBindingOb
   PantrySweepCamera? _camera;
   // The flat middle strip of each frame, stitched as the can turns. The
   // page reader is a fallback for a flat label held still.
-  static final _ingredientsHeading = RegExp(r'^\W*[il1]ngredients?\b', caseSensitive: false);
   static int _words(String text) => text.split(RegExp(r'\s+')).where((word) => word.isNotEmpty).length;
   LiveWrapReader _wrap = LiveWrapReader();
   LivePageReader _page = LivePageReader();
@@ -63,7 +62,7 @@ class _PantrySweepPageState extends State<PantrySweepPage> with WidgetsBindingOb
         if (!mounted || !_active || _finishing) return;
         _wrap.add(frame);
         _page.add(frame);
-        _column = _page.columnOf(_ingredientsHeading);
+        _column = _page.columnOf(LivePageReader.ingredientsHeading);
         // Stop by itself once every line of the list is confirmed and the
         // words have held steady.
         if (_watch.add(_column)) {
@@ -109,7 +108,7 @@ class _PantrySweepPageState extends State<PantrySweepPage> with WidgetsBindingOb
     // When the whole ingredient column fits in view, the lines under the
     // "Ingredients" heading read cleaner than strips stitched as the can
     // turned; stitching is for lists that wrap out of view.
-    final column = _page.columnFrom(_ingredientsHeading)?.trim() ?? '';
+    final column = _page.columnFrom(LivePageReader.ingredientsHeading)?.trim() ?? '';
     final wrapped = _wrap.text.trim();
     final flat = _page.text.trim();
     final best = column.isNotEmpty && _words(column) * 2 >= _words(wrapped) ? column : wrapped;

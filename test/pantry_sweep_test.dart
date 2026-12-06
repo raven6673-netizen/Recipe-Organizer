@@ -124,7 +124,7 @@ void main() {
       final watch = LiveColumnWatch();
       for (final frame in soupCan(name)) {
         page.add(frame);
-        final column = page.columnOf(RegExp(r'^\W*[il1]ngredients?\b', caseSensitive: false));
+        final column = page.columnOf(LivePageReader.ingredientsHeading);
         if (watch.add(column)) {
           expect(column!.text, contains('WHEAT'), reason: name);
           break;

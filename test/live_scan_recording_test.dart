@@ -91,9 +91,12 @@ void main() {
     LiveLine at(String text, double left, double top) => LiveLine(text, LiveBox(left, top, left + 0.2, top + 0.02));
     for (var i = 0; i < 3; i++) {
       reader.add(LiveFrame([
-        at('Sodium', 0.1, 0.30), at('690mg 30%', 0.5, 0.30),
-        at('Total Carbohydrate', 0.1, 0.34), at('690mg 5%', 0.5, 0.34),
-        at('Dietary Fiber', 0.1, 0.38), at('15g 3%', 0.5, 0.38),
+        at('Sodium', 0.1, 0.30),
+        at('690mg 30%', 0.5, 0.30),
+        at('Total Carbohydrate', 0.1, 0.34),
+        at('690mg 5%', 0.5, 0.34),
+        at('Dietary Fiber', 0.1, 0.38),
+        at('15g 3%', 0.5, 0.38),
       ]));
     }
     expect(reader.text, 'Nutrition Facts\nSodium 690mg 30%\nTotal Carbohydrate 5%\nDietary Fiber 3%');
@@ -129,10 +132,13 @@ void main() {
     addTearDown(() => PantryLabelScanner.testLiveCamera = null);
     final frames = soupCan();
     PantryLabelCapture? result;
-    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) => TextButton(
-      onPressed: () async => result = await PantryLabelScanner.capture(context: context, alignNutrition: true),
-      child: const Text('Scan'),
-    ))));
+    await tester.pumpWidget(MaterialApp(
+        home: Builder(
+            builder: (context) => TextButton(
+                  onPressed: () async =>
+                      result = await PantryLabelScanner.capture(context: context, alignNutrition: true),
+                  child: const Text('Scan'),
+                ))));
     await tester.tap(find.text('Scan'));
     await tester.pumpAndSettle();
     for (final frame in frames) {
@@ -144,9 +150,13 @@ void main() {
     expect(result!.votedNutrition, contains('Sodium 690mg 30%'));
     expect(result!.text, contains('Potassium Chloride, Chicken Fat,'));
 
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: PantryPanelReview(
-      panel: PantryPackagePanel.nutrition, recognized: result!.text,
-      alignedNutrition: result!.alignedNutrition, votedNutrition: result!.votedNutrition,
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: PantryPanelReview(
+      panel: PantryPackagePanel.nutrition,
+      recognized: result!.text,
+      alignedNutrition: result!.alignedNutrition,
+      votedNutrition: result!.votedNutrition,
     ))));
     await tester.pumpAndSettle();
     expect(find.textContaining('Total Carbohydrate 15g 5%'), findsOneWidget);
@@ -158,12 +168,23 @@ void main() {
       for (final frame in soupCan(name)) {
         page.add(frame);
       }
-      final column = page.columnFrom(RegExp(r'^\W*[il1]ngredients?\b', caseSensitive: false))!;
+      final column = page.columnFrom(LivePageReader.ingredientsHeading)!;
       printOnFailure(column);
       var at = -1;
-      for (final part in ['Ingredients: Chicken Broth', 'Carrots, Celery', 'Modified Food Starch', 'Oil, Salt, Sugar',
-          'Potassium Chloride', 'Yeast Extract', 'Isolate, Whey Powder', 'Onion Powder', 'Buttermilk',
-          'Lecithin, Beta Carotene', 'CONTAINS EGG', 'WHEAT']) {
+      for (final part in [
+        'Ingredients: Chicken Broth',
+        'Carrots, Celery',
+        'Modified Food Starch',
+        'Oil, Salt, Sugar',
+        'Potassium Chloride',
+        'Yeast Extract',
+        'Isolate, Whey Powder',
+        'Onion Powder',
+        'Buttermilk',
+        'Lecithin, Beta Carotene',
+        'CONTAINS EGG',
+        'WHEAT'
+      ]) {
         final next = column.indexOf(part);
         expect(next, greaterThan(at), reason: '"$part" missing or out of order');
         at = next;
@@ -179,4 +200,41 @@ void main() {
       }
     });
   }
+
+  test('a sweep with the phone moving and a misread heading still finds the column, one line per row', () {
+    final page = LivePageReader();
+    final watch = LiveColumnWatch();
+    var stopped = false;
+    for (final frame in soupCan('live_sweep_soup_can_4')) {
+      page.add(frame);
+      stopped |= watch.add(page.columnOf(LivePageReader.ingredientsHeading));
+    }
+    // The heading was read as "Ingredlents:".
+    final column = page.columnFrom(LivePageReader.ingredientsHeading)!;
+    printOnFailure(column);
+    var at = -1;
+    for (final part in [
+      'Ingredlents: Chlcken Broth',
+      'Carrots, Celery',
+      'Chicken Meat, Egg Noodle',
+      'Modified Food Starch',
+      'Oil, Salt, Sugar, Maltodextrin',
+      'Isolate, Whey Powder',
+      'Onion Powder',
+      'Buttermilk',
+      'Lecithin',
+      'CONTAINS EGG, MILK, SOY AND'
+    ]) {
+      final next = column.indexOf(part);
+      expect(next, greaterThan(at), reason: '"$part" missing or out of order');
+      at = next;
+    }
+    // Pieces of rows read in full elsewhere are left out.
+    for (final piece in ['ylents', 'Oil, S\n', 'Onion F\n', 'Bterm', 'Nen let', 'Cono']) {
+      expect(column, isNot(contains(piece)));
+    }
+    // Some rows were never read whole while the phone moved, so the scan
+    // does not finish by itself; the person stops and checks it.
+    expect(stopped, isFalse);
+  });
 }
