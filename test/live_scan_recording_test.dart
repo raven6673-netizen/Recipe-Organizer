@@ -72,6 +72,20 @@ void main() {
     expect(text, isNot(contains('04mg')));
   });
 
+  test('every recorded scan of the can agrees on the rows it reads clearly', () {
+    for (final name in ['live_scan_soup_can', 'live_scan_soup_can_2', 'live_scan_soup_can_3', 'live_scan_soup_can_4']) {
+      final reader = LiveNutritionReader();
+      for (final frame in soupCan(name)) {
+        reader.add(frame);
+      }
+      final text = reader.text;
+      printOnFailure('$name\n$text');
+      for (final row in ['Calories 110', 'Total Fat', 'Cholesterol 15mg 6%', 'Sodium 690mg 30%']) {
+        expect(text, contains(row), reason: name);
+      }
+    }
+  });
+
   test('amounts are checked against their unit and percent', () {
     final reader = LiveNutritionReader();
     LiveLine at(String text, double left, double top) => LiveLine(text, LiveBox(left, top, left + 0.2, top + 0.02));
