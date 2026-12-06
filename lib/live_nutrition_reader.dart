@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import 'live_text_engine.dart';
 
 /// Reads a Nutrition Facts table from live frames by voting on values,
@@ -92,10 +94,31 @@ class LiveNutritionReader {
       // The per-serving amount comes before the first percent; an amount
       // after it is the per-container column of a two-column label.
       final amount = matches.where((match) => match[1] != null && (percent == null || match.end <= percent.start)).lastOrNull;
-      if (amount != null) _vote(_amounts, name, '${amount[1]!.replaceAll(',', '.')}${amount[2]!.toLowerCase()}');
-      if (percent != null) _vote(_percents, name, '${percent[3]}%');
+      if (amount != null && _plausible(amount[1]!, amount[2]!)) {
+        _vote(_amounts, name, '${amount[1]!.replaceAll(',', '.')}${amount[2]!.toLowerCase()}');
+      }
+      // US labels give no % Daily Value for these: a percent here is a
+      // neighbouring row's.
+      if (percent != null && name != 'trans fat' && name != 'total sugars') _vote(_percents, name, '${percent[3]}%');
     }
   }
+
+  /// Amounts a serving can hold: "67635mg" is "6%35mg" misread.
+  static bool _plausible(String number, String unit) {
+    final value = double.tryParse(number.replaceAll(',', '.'));
+    if (value == null) return false;
+    return switch (unit.toLowerCase()) {
+      'g' => value <= 100,
+      'mg' => value <= 5000,
+      _ => value <= 2000,
+    };
+  }
+
+  @visibleForTesting
+  Map<String, Map<String, int>> get debugVotes => {
+        for (final e in _amounts.entries) '${e.key} amount': e.value,
+        for (final e in _percents.entries) '${e.key} %': e.value,
+      };
 
   static void _vote(Map<String, Map<String, int>> votes, String name, String value) =>
       votes.putIfAbsent(name, () => {}).update(value, (count) => count + 1, ifAbsent: () => 1);
@@ -125,18 +148,25 @@ class LiveNutritionReader {
       if (kept.isEmpty) continue;
       final best = kept.first;
       final runnerUp = kept.length > 1 ? kept[1].value : 0;
-      if (best.value > runnerUp && (best.value >= 2 || kept.length == 1)) winners[name] = best.key;
+      if (best.value > runnerUp && best.value >= 2) winners[name] = best.key;
     }
     return winners;
   }
 
-  /// Rows in label order ("Total Fat 3g 4%"), or empty if too little was read.
+  /// Rows in label order ("Total Fat 3g 4%"; "Total Fat 4%" when only the
+  /// percent was read clearly), or empty if too little was read.
   String get text {
     final amounts = _winners(_amounts), percents = _winners(_percents);
+    // A row whose small amount was never read clearly still shows its
+    // percent, for the person to add the amount from the package.
     final rows = [
       for (final (index, key) in _keys.indexed)
-        if (amounts[key] case final amount?)
-          [nutrients[index], amount, if (key != 'calories' && percents[key] != null) percents[key]!].join(' '),
+        if (amounts[key] != null || (key != 'calories' && percents[key] != null))
+          [
+            nutrients[index],
+            if (amounts[key] case final amount?) amount,
+            if (key != 'calories') if (percents[key] case final percent?) percent,
+          ].join(' '),
     ];
     return rows.length < 2 ? '' : ['Nutrition Facts', ...rows].join('\n');
   }

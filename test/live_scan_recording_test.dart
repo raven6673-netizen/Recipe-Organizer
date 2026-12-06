@@ -12,9 +12,9 @@ import 'live_text_scan_page_test.dart' show FakeLiveCamera;
 
 /// A real scan of a soup can's nutrition and ingredient panel, recorded on
 /// a phone (87 frames from the live camera), replayed through the readers.
-List<LiveFrame> soupCan() => [
+List<LiveFrame> soupCan([String name = 'live_scan_soup_can']) => [
       for (final line in const LineSplitter()
-          .convert(utf8.decode(gzip.decode(File('test/fixtures/live_scan_soup_can.jsonl.gz').readAsBytesSync()))))
+          .convert(utf8.decode(gzip.decode(File('test/fixtures/$name.jsonl.gz').readAsBytesSync()))))
         LiveFrame.fromJson(jsonDecode(line) as Map<String, Object?>),
     ];
 
@@ -35,6 +35,24 @@ void main() {
     // Never the per-can column.
     expect(text, isNot(contains('1460mg')));
     expect(text, isNot(contains('31g')));
+  });
+
+  test('a second scan of the same can agrees, with no impossible amounts', () {
+    final reader = LiveNutritionReader();
+    for (final frame in soupCan('live_scan_soup_can_2')) {
+      reader.add(frame);
+    }
+    final text = reader.text;
+    printOnFailure(text);
+    expect(text, contains('Calories 110'));
+    expect(text, contains('Cholesterol 15mg 6%'));
+    expect(text, contains('Sodium 690mg 30%'));
+    // "3g" is too small to read on this can; its percent still shows.
+    expect(text, contains('Total Fat 4%'));
+    expect(text, contains('Total Carbohydrate'));
+    expect(text, isNot(contains('67635mg')), reason: '"6%35mg" misread once');
+    expect(text, isNot(contains('Saturated Fat 4%')), reason: 'that percent is the Total Fat row');
+    expect(text, isNot(contains('Total Sugars 3%')), reason: 'Total Sugars has no % Daily Value');
   });
 
   test('keeps the ingredient list in order on the same scan', () {
