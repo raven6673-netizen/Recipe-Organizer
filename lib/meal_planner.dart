@@ -4,6 +4,7 @@ import 'cookbook.dart';
 import 'grocery_checklist.dart';
 import 'grocery_checklist_page.dart';
 import 'meal_plan.dart';
+import 'pantry_cooked_update.dart';
 import 'pantry_database.dart';
 
 enum _MealActionKind { assign, open, clear, markCooked, markNotCooked }
@@ -11,11 +12,13 @@ enum _MealActionKind { assign, open, clear, markCooked, markNotCooked }
 typedef _MealAction = ({String? recipeId, _MealActionKind kind});
 
 class MealPlanner extends StatefulWidget {
-  const MealPlanner({super.key, this.householdId = 0, this.store, this.today});
+  const MealPlanner({super.key, this.householdId = 0, this.store, this.today, this.openPantry});
 
   final int householdId;
   final MealPlanStore? store;
   final DateTime Function()? today;
+  /// The pantry to update when a meal is marked cooked; defaults to the household's.
+  final Future<PantryDatabase> Function()? openPantry;
 
   @override
   State<MealPlanner> createState() => _MealPlannerState();
@@ -125,6 +128,7 @@ class _MealPlannerState extends State<MealPlanner> {
     );
     if (action == null || !mounted) return;
     setState(() => _saving = true);
+    List<String>? cookedIngredients;
     try {
       final recipeId = action.recipeId;
       if (action.kind == _MealActionKind.open && recipeId != null) {
@@ -143,7 +147,9 @@ class _MealPlannerState extends State<MealPlanner> {
         if (action.kind == _MealActionKind.assign) {
           await _store.assign(day, slot, recipeId);
         } else {
-          await _store.setCooked(day, slot, recipeId, action.kind == _MealActionKind.markCooked);
+          final cooked = action.kind == _MealActionKind.markCooked;
+          await _store.setCooked(day, slot, recipeId, cooked);
+          if (cooked) cookedIngredients = (await _store.openRecipe(recipeId))?.ingredients;
         }
       }
     } catch (_) {
@@ -161,6 +167,12 @@ class _MealPlannerState extends State<MealPlanner> {
           _week = _store.week(_monday);
         });
       }
+    }
+    // Reporting a meal as made offers the same pantry update as cooking it,
+    // once the plan is saved, so a slow pantry never holds the Planner.
+    if (cookedIngredients != null && mounted) {
+      await offerPantryUpdate(context, ingredients: cookedIngredients,
+          openPantry: widget.openPantry ?? () => PantryStore.open(householdId: _store.householdId));
     }
   }
 

@@ -86,7 +86,8 @@ class PantryItem {
 
   String get displayQuantity {
     final amount = quantity == quantity.truncateToDouble()
-        ? quantity.toStringAsFixed(0) : quantity.toString();
+        ? quantity.toStringAsFixed(0)
+        : quantity.toStringAsFixed(2).replaceFirst(RegExp(r'0+$'), '');
     return unit.isEmpty ? amount : '$amount $unit';
   }
 
@@ -206,7 +207,7 @@ class PantryDatabase {
   bool useSome(int id, {double by = 1}) {
     if (!by.isFinite || by <= 0) throw ArgumentError.value(by, 'by');
     database.execute(
-        'UPDATE pantry_items SET quantity = MAX(quantity - ?, 0) WHERE id = ? AND quantity > 0', [by, id]);
+        'UPDATE pantry_items SET quantity = ROUND(MAX(quantity - ?, 0), 3) WHERE id = ? AND quantity > 0', [by, id]);
     return database.updatedRows > 0;
   }
 
