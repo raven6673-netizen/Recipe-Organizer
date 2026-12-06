@@ -19,8 +19,19 @@ enum LiveScanMode {
 /// What a live scan read. [lines] keep their place on the page so callers
 /// can rebuild tables, such as nutrition rows.
 class LiveScanResult {
-  const LiveScanResult({required this.text, this.lines = const [], this.nutrition = '', this.photoPath, this.usePhotoInstead = false});
+  const LiveScanResult({
+    required this.text,
+    this.lines = const [],
+    this.nutrition = '',
+    this.ingredients,
+    this.photoPath,
+    this.usePhotoInstead = false,
+  });
   final String text;
+
+  /// The ingredient list read as the column under its heading, with the
+  /// heading written out ("Ingredlents:" as "Ingredients:"), when found.
+  final String? ingredients;
 
   /// A Nutrition Facts table voted on across frames, or empty.
   final String nutrition;
@@ -135,7 +146,17 @@ class _LiveTextScanPageState extends State<LiveTextScanPage> with WidgetsBinding
       });
       return;
     }
-    Navigator.pop(context, LiveScanResult(text: _page.text, lines: _page.lines, nutrition: _nutrition.text, photoPath: photo));
+    final column = _page.columnFrom(LivePageReader.ingredientsHeading);
+    Navigator.pop(
+      context,
+      LiveScanResult(
+        text: _page.text,
+        lines: _page.lines,
+        nutrition: _nutrition.text,
+        ingredients: column?.replaceFirst(LivePageReader.ingredientsHeading, 'Ingredients'),
+        photoPath: photo,
+      ),
+    );
   }
 
   Future<void> _release({bool interrupted = false, bool failed = false}) async {

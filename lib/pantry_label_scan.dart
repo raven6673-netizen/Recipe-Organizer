@@ -10,6 +10,8 @@ import 'live_text_camera.dart';
 import 'live_text_engine.dart';
 import 'live_text_scan_page.dart';
 import 'pantry_date_scan.dart';
+import 'pantry_label_report.dart';
+import 'pantry_label_report_view.dart';
 
 import 'pantry_nutrition.dart';
 import 'pantry_nutrition_rows.dart';
@@ -83,8 +85,9 @@ class PantryLabelOptions {
   static final _parenthetical = RegExp(
     '^\\(\\s*$_single\\s*\\)\$', caseSensitive: false,
   );
+  // "16 OZ (1 LB) 454g", "18.5 OZ (1 LB 2.5 OZ) 524g", "500 ml / 16.9 fl oz".
   static final _amount = RegExp(
-    '$_single(?:\\s*\\(\\s*$_single\\s*\\)|\\s*/\\s*$_single)?',
+    '$_single(?:\\s*\\(\\s*$_single(?:\\s*$_single)?\\s*\\)(?:\\s*$_single)?|\\s*/\\s*$_single)?',
     caseSensitive: false,
   );
 
@@ -108,7 +111,17 @@ class PantryLabelDetails {
 
 /// What a label capture read. [votedNutrition] is the nutrition table
 /// worked out from a live scan by voting on values across frames.
-typedef PantryLabelCapture = ({String text, String? alignedNutrition, String? votedNutrition});
+///
+/// A live scan also gives the ingredient list read as a column under its
+/// heading ([ingredients]) and the allergen, warning and claim statements
+/// read beside it ([statements]).
+typedef PantryLabelCapture = ({
+  String text,
+  String? alignedNutrition,
+  String? votedNutrition,
+  String? ingredients,
+  List<String> statements,
+});
 
 class PantryLabelScanner {
   static Future<String?> Function()? testCapture;
@@ -151,13 +164,14 @@ class PantryLabelScanner {
     bool alignNutrition = false,
     bool fromGallery = false,
     bool finePrint = false,
+    String? title,
   }) async {
     final live = testLiveCamera ?? (!kIsWeb && Platform.isAndroid ? LiveTextScanPage.androidCamera : null);
     if (context != null && context.mounted && live != null && !fromGallery && !finePrint) {
       final result = await Navigator.of(context).push<LiveScanResult>(MaterialPageRoute(
         builder: (_) => LiveTextScanPage(
           mode: LiveScanMode.page,
-          title: alignNutrition ? 'Read nutrition facts' : 'Read label',
+          title: title ?? (alignNutrition ? 'Read nutrition facts' : 'Read label'),
           hint: 'Hold the panel flat and fill the frame. Lines turn dark once they read the same '
               'several times; then tap Use this text.',
           createCamera: live,
@@ -176,13 +190,15 @@ class PantryLabelScanner {
                 ])
               : null,
           votedNutrition: alignNutrition && result.nutrition.isNotEmpty ? result.nutrition : null,
+          ingredients: result.ingredients,
+          statements: PantryLabelReport.statementLines(result.lines, skip: result.ingredients ?? ''),
         );
       }
     }
     final override = testCapture;
     if (override != null) {
       final text = await override();
-      return text == null ? null : (text: text, alignedNutrition: null, votedNutrition: null);
+      return text == null ? null : (text: text, alignedNutrition: null, votedNutrition: null, ingredients: null, statements: const <String>[]);
     }
     final photo = await ImagePicker().pickImage(
       source: fromGallery ? ImageSource.gallery : ImageSource.camera,
@@ -198,9 +214,9 @@ class PantryLabelScanner {
       if (finePrint && PantryDateScan.candidates(result.text).isEmpty) {
         try {
           final alternate = await _retryDatePhoto(photo, recognizer);
-          return (text: alternate ?? result.text, alignedNutrition: null, votedNutrition: null);
+          return (text: alternate ?? result.text, alignedNutrition: null, votedNutrition: null, ingredients: null, statements: const <String>[]);
         } on Exception {
-          return (text: result.text, alignedNutrition: null, votedNutrition: null);
+          return (text: result.text, alignedNutrition: null, votedNutrition: null, ingredients: null, statements: const <String>[]);
         }
       }
       String? aligned;
@@ -213,7 +229,13 @@ class PantryLabelScanner {
                 line.boundingBox.top, line.boundingBox.bottom),
         ]);
       }
-      return (text: result.text, alignedNutrition: aligned, votedNutrition: null);
+      return (
+        text: result.text,
+        alignedNutrition: aligned,
+        votedNutrition: null,
+        ingredients: null,
+        statements: const <String>[],
+      );
     } finally {
       try {
         await recognizer.close();
@@ -372,6 +394,7 @@ class _PantryPanelReviewState extends State<PantryPanelReview> {
   late final _fields = switch (widget.panel) {
     PantryPackagePanel.directions => [PantryLabelField.directions],
     PantryPackagePanel.claimsOnly => [PantryLabelField.claims],
+    PantryPackagePanel.nutritionOnly => [PantryLabelField.nutrition],
     PantryPackagePanel.ingredientsOnly => [
       PantryLabelField.ingredients,
       PantryLabelField.claims,
@@ -423,7 +446,7 @@ class _PantryPanelReviewState extends State<PantryPanelReview> {
           const Text('If the Ingredients heading was missed, expand the scan text below and copy only the ingredients you can verify.'),
         if (widget.panel == PantryPackagePanel.claimsOnly)
           const Text('If the scan missed a claim, type the exact wording you can see on the package.'),
-        if (widget.panel == PantryPackagePanel.nutrition)
+        if (widget.panel == PantryPackagePanel.nutrition || widget.panel == PantryPackagePanel.nutritionOnly)
           const Text('OCR can misread numbers and warnings. Check the package itself for allergy decisions.'),
         for (final field in _fields) ...[
           TextFormField(
@@ -439,6 +462,8 @@ class _PantryPanelReviewState extends State<PantryPanelReview> {
               builder: (context, value, _) => PantryNutritionFacts(text: value.text),
             ),
         ],
+        if (_fields.contains(PantryLabelField.ingredients) || _fields.contains(PantryLabelField.claims))
+          PantryLabelReportView.of(_controllers),
         ExpansionTile(
           title: const Text('All text read from the panel'),
           children: [SelectableText(widget.recognized)],

@@ -86,7 +86,10 @@ class PantryCatalog {
       throw const FormatException('Barcode mismatch');
     }
     final name = _displayText(product['product_name'], 120);
-    final size = _displayText(product['quantity'], 80);
+    final size = packageSizeOrEmpty(
+      _displayText(product['quantity'], 80),
+      serving: _displayText(product['serving_size'], 80),
+    );
     final brand = _displayText(product['brands'], 80);
     if (name.isEmpty && size.isEmpty && brand.isEmpty) return null;
     final ingredients = _displayText(product['ingredients_text_en'] ?? product['ingredients_text'],
@@ -152,4 +155,22 @@ class PantryCatalog {
         .trim();
     return cleaned.length <= limit ? cleaned : '';
   }
+}
+
+/// [size] as a package size, or empty when it cannot be one: a number with
+/// no unit ("170"), or the serving size entered in its place ("15 ml" for
+/// a bottle whose serving is "1 Tbsp (15 ml)"). Online product data is
+/// entered by hand and often mixes the two up.
+String packageSizeOrEmpty(String size, {String serving = ''}) {
+  final amount = RegExp(
+    r'(\d+(?:[.,]\d+)?|[.,]\d+)\s*(fl\.?\s*oz|oz|lbs?|kg|mg|g|ml|cl|l|ct|count|pack|pk)\b',
+    caseSensitive: false,
+  );
+  String key(RegExpMatch match) =>
+      '${double.tryParse(match[1]!.replaceAll(',', '.'))} ${match[2]!.toLowerCase().replaceAll(RegExp(r'[.\s]'), '')}';
+  final sizes = amount.allMatches(size).toList();
+  if (sizes.isEmpty) return '';
+  final servings = {for (final match in amount.allMatches(serving)) key(match)};
+  if (sizes.every((match) => servings.contains(key(match)))) return '';
+  return size;
 }

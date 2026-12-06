@@ -126,7 +126,10 @@ void main() {
         }
         await tap('Use selected details');
       } else {
-        expect(find.text(example.claim), findsOneWidget);
+        expect(find.widgetWithText(TextField, example.claim), findsOneWidget);
+        // The label report lists it as a claim too.
+        expect(find.descendant(of: find.byKey(const ValueKey('label-report')), matching: find.text(example.claim)),
+            findsOneWidget);
         await tap('Use reviewed label text');
       }
       expect(db.load().single.printedLabel, isEmpty);

@@ -20,6 +20,8 @@ import 'pantry_date_scan.dart';
 import 'dietary_preferences.dart';
 import 'dietary_symbols.dart';
 import 'dietary_watch.dart';
+import 'pantry_label_report.dart';
+import 'pantry_label_report_view.dart';
 import 'pantry_label_scan.dart';
 import 'pantry_manufacturer_dialog.dart';
 import 'pantry_manufacturer_import.dart';
@@ -729,6 +731,8 @@ class _PantryState extends State<Pantry> {
                   ),
                 ),
               if (item.packageSize.isNotEmpty) Text('Container size: ${item.packageSize}'),
+              if (_allergensOf(item) case final allergens when allergens.isNotEmpty)
+                Text('Allergens: $allergens'),
               Text('On shelf: ${item.displayQuantity}'),
               if (item.quantity == 0) const Row(children: [
                 Icon(Icons.remove_shopping_cart_outlined, size: 16),
@@ -1126,13 +1130,20 @@ class _PantryEditorState extends State<_PantryEditor> {
         setState(() => _labelMessage = 'Reviewed ingredients added to the draft. Save the item to keep them.');
         return;
       }
+      final nutritionPanel = panel == PantryPackagePanel.nutrition || panel == PantryPackagePanel.nutritionOnly;
       final capture = await PantryLabelScanner.capture(
         context: context,
-        alignNutrition: panel == PantryPackagePanel.nutrition,
+        alignNutrition: nutritionPanel,
         fromGallery: fromGallery,
+        title: switch (panel) {
+          PantryPackagePanel.nutritionOnly => 'Read nutrition facts',
+          PantryPackagePanel.ingredientsOnly => 'Read ingredients',
+          PantryPackagePanel.nutrition => 'Read nutrition and ingredients',
+          _ => null,
+        },
       );
       if (!mounted || capture == null) return;
-      final text = capture.text;
+      final text = _panelText(panel, capture);
       final canReviewBlank =
           panel == PantryPackagePanel.front ||
           panel == PantryPackagePanel.claimsOnly;
@@ -1185,6 +1196,21 @@ class _PantryEditorState extends State<_PantryEditor> {
     } finally {
       if (mounted) setState(() => _readingLabel = false);
     }
+  }
+
+  /// The text to review for [panel]. A live scan that found the ingredient
+  /// column uses it, with the statements read beside it, so text printed
+  /// next to the list (a nutrition table, a barcode) stays out. The
+  /// combined scan keeps the whole text when no nutrition table was voted
+  /// or aligned, so the table is still there to review.
+  static String _panelText(PantryPackagePanel panel, PantryLabelCapture capture) {
+    final column = capture.ingredients;
+    final usesColumn = column != null &&
+        (panel == PantryPackagePanel.ingredientsOnly ||
+            (panel == PantryPackagePanel.nutrition &&
+                (capture.votedNutrition != null || capture.alignedNutrition != null)));
+    if (!usesColumn) return capture.text;
+    return [column, ...capture.statements.where((line) => !column.contains(line))].join('\n');
   }
 
   bool _addReviewedClaims(String text) {
@@ -1543,6 +1569,7 @@ class _PantryEditorState extends State<_PantryEditor> {
                   builder: (context, value, _) => PantryNutritionFacts(text: value.text),
                 ),
             ],
+            PantryLabelReportView.of(_printed),
           ],
         ),
 
@@ -1830,4 +1857,23 @@ class _BarcodeCameraState extends State<_BarcodeCamera> with WidgetsBindingObser
       ),
     ),
   );
+}
+
+/// The major allergens a saved item's label names, from the package text
+/// or, where the package was not scanned, the manufacturer's.
+String _allergensOf(PantryItem item) => _allergenCache[item] ??= _readAllergens(item);
+
+final _allergenCache = Expando<String>('allergens');
+
+String _readAllergens(PantryItem item) {
+  String text(PantryLabelField field) {
+    final printed = item.printedLabel[field]?.trim() ?? '';
+    return printed.isNotEmpty ? printed : (item.manufacturerLabel[field]?.trim() ?? '');
+  }
+
+  final report = PantryLabelReport.of(
+    ingredients: text(PantryLabelField.ingredients),
+    statements: text(PantryLabelField.claims),
+  );
+  return report.allergens.map((allergen) => allergen.name).join(', ');
 }

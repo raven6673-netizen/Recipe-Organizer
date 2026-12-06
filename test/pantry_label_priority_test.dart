@@ -88,7 +88,7 @@ void main() {
     expect(find.text('Ingredients from manufacturer website'), findsNothing);
     await tap('Close');
 
-    await scan('Nutrition and ingredients');
+    await scan('Nutrition Facts and ingredients');
     expect(find.text('Printed ingredient list.'), findsOneWidget);
     expect(find.text('Nutrition Facts from package'), findsOneWidget);
     expect(find.text('Nutrition Facts from manufacturer website'), findsNothing);

@@ -13,11 +13,12 @@ enum PantryLabelField {
 
 enum PantryPackagePanel {
   front('Front of package'),
-  nutrition('Nutrition and ingredients'),
+  nutritionOnly('Nutrition Facts only'),
   ingredientsOnly('Ingredients only'),
+  nutrition('Nutrition Facts and ingredients'),
+  wraparound('Turn the can to read the ingredients'),
   claimsOnly('Claims and warnings'),
-  directions('Cooking directions'),
-  wraparound('Turn the can to read the ingredients');
+  directions('Cooking directions');
 
   const PantryPackagePanel(this.title);
   final String title;
@@ -47,9 +48,13 @@ class PantryPrintedLabel {
 
   static final _nutrition = RegExp(r'^nutrition facts\b', caseSensitive: false);
   static final _ingredients = RegExp(r'^(?:[iIlL1]ngredients?)\b\s*[:;]?\s*', caseSensitive: false);
+  /// Whether text starts with an "Ingredients" heading.
+  static bool isIngredientsHeading(String text) => _ingredients.hasMatch(text.trimLeft());
+
   static final _claim = RegExp(
     r'^(?:(?:not|isn.t)\s+|no\s+\w+\s+ingredients\b|'
     r'may\s+(?:also\s+)?contain\b|contains\b|allergen(?:s| information)?\b|'
+    r'caution\b|warning\b|do\s+not\s+use\b|keep\s+(?:refrigerated|frozen)\b|refrigerate\s+after\b|'
     r'(?:produced|made|manufactured|processed)\b.*\b(?:facility|line|equipment|dedicated)\b)',
     caseSensitive: false,
   );
@@ -170,6 +175,10 @@ class PantryPrintedLabel {
     if (panel == PantryPackagePanel.claimsOnly) {
       final claims = frontClaims(text);
       return claims.isEmpty ? const {} : {PantryLabelField.claims: claims};
+    }
+    if (panel == PantryPackagePanel.nutritionOnly) {
+      final nutrition = suggest(PantryPackagePanel.nutrition, text)[PantryLabelField.nutrition];
+      return nutrition == null ? const {} : {PantryLabelField.nutrition: nutrition};
     }
     if (panel == PantryPackagePanel.ingredientsOnly) {
       final fields = suggest(

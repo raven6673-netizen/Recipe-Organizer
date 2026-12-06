@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'live_text_camera.dart';
 import 'live_text_engine.dart';
+import 'pantry_label_report.dart';
 
 /// The can sweep reads from the shared live text camera.
 typedef PantrySweepCamera = LiveTextCamera;
@@ -114,7 +115,14 @@ class _PantrySweepPageState extends State<PantrySweepPage> with WidgetsBindingOb
         .replaceFirst(LivePageReader.ingredientsHeading, 'Ingredients');
     final wrapped = _wrap.text.trim();
     final flat = _page.text.trim();
-    final best = column.isNotEmpty && _words(column) * 2 >= _words(wrapped) ? column : wrapped;
+    final useColumn = column.isNotEmpty && _words(column) * 2 >= _words(wrapped);
+    // Caution, storage and claim text printed beside the list goes with
+    // it, so the review files it under warnings.
+    final statements = [
+      for (final line in PantryLabelReport.statementLines(_page.lines, skip: column))
+        if (!column.contains(line)) line,
+    ];
+    final best = useColumn ? [column, ...statements].join('\n') : wrapped;
     final result = [if (best.isNotEmpty) best else if (flat.isNotEmpty) flat];
     if (result.isNotEmpty) {
       Navigator.pop(context, result);

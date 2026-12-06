@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'pantry_label_report_view.dart';
 import 'pantry_label_scan.dart';
 import 'pantry_printed_label.dart';
 import 'pantry_wraparound_draft.dart';
@@ -214,6 +215,7 @@ class _WraparoundReviewState extends State<_WraparoundReview> {
               maxLines: null,
               validator: (value) => _lengthError(value ?? ''),
             ),
+            PantryLabelReportView(ingredients: _ingredients, statements: _warnings),
             if (widget.draft.unmatchedPhotos.isNotEmpty)
               ExpansionTile(
                 title: const Text('Compare text at uncertain joins'),
