@@ -198,8 +198,10 @@ class _WraparoundReviewState extends State<_WraparoundReview> {
               controller: _ingredients,
               onChanged: (_) => setState(() => _checked = false),
               decoration: const InputDecoration(labelText: 'Combined ingredients'),
+              // The whole list shows, so it can be checked against the can
+              // without scrolling inside the box.
               minLines: 3,
-              maxLines: 7,
+              maxLines: null,
               validator: (value) => value == null || value.trim().isEmpty
                   ? 'Enter the ingredients from the label.'
                   : _lengthError(value),
@@ -209,7 +211,7 @@ class _WraparoundReviewState extends State<_WraparoundReview> {
               onChanged: (_) => setState(() => _checked = false),
               decoration: const InputDecoration(labelText: 'Claims and warnings'),
               minLines: 2,
-              maxLines: 4,
+              maxLines: null,
               validator: (value) => _lengthError(value ?? ''),
             ),
             if (widget.draft.unmatchedPhotos.isNotEmpty)

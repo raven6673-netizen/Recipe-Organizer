@@ -377,9 +377,27 @@ class LivePageReader {
     ]..sort((a, b) => a.box.centerY.compareTo(b.box.centerY));
   }
 
+  /// A line that started left of the column, without the capitalised
+  /// words bled in from the panel beside it ("EFCAL SOURCES Buttermilk."
+  /// is "Buttermilk."). Kept whole when it is capitals throughout.
+  static String _withoutBleed(String text) {
+    final words = text.split(' ');
+    var skip = 0;
+    while (skip < words.length - 1 && RegExp(r'^[^a-z]*[A-Z]{2,}[^a-z]*$').hasMatch(words[skip])) {
+      skip++;
+    }
+    final rest = words.skip(skip).join(' ');
+    return RegExp(r'[a-z]').hasMatch(rest) ? rest : text;
+  }
+
+  /// Words without punctuation: "Cream,Serving" is two words, "Oil," is "oil".
+  static List<String> _bareWords(String text) =>
+      text.toLowerCase().split(RegExp(r'[^a-z0-9%]+')).where((word) => word.isNotEmpty).toList();
+
   /// Whether the shorter reading's words appear in the other.
   static bool _related(String a, String b) {
-    final first = LiveText.key(a).split(' '), second = LiveText.key(b).split(' ');
+    final first = _bareWords(a), second = _bareWords(b);
+    if (first.isEmpty || second.isEmpty) return false;
     final (short, long) = first.length <= second.length ? (first, second) : (second, first);
     final shared = short.where((word) => long.any((other) => LiveText.similarity(other, word) >= 0.6)).length;
     // One garbled word ("ROina wheat, egg" under "(semolina wheat, egg")
@@ -399,7 +417,12 @@ class LivePageReader {
   String get text => [for (final block in blocksOf(lines)) rowsOf(block).join('\n')].join('\n');
 
   static final _allergens = RegExp(r'^\W*contains\b', caseSensitive: false);
-  static final _distributor = RegExp(r'^\W*(?:dist|dst|distributed|manufactured for|mfd)\b', caseSensitive: false);
+  // "DIST. BY", misread as "LST. BY" or "UST. BY", or an address line
+  // ("INC, MINNEAPOLIS, MN 55440").
+  static final _distributor = RegExp(
+    r'^\W*(?:dist|dst|distributed|manufactured for|mfd)\b|^\W*\w{0,4}[.,]?\s*by\s+[A-Z]{3,}|\binc\b[.,]|\b[A-Z]{2}\s+\d{5}\b',
+    caseSensitive: false,
+  );
 
   /// The column that starts at a heading ("Ingredients:"): lines aligned
   /// with the heading's left edge, from the heading down until a gap. Text
@@ -410,17 +433,17 @@ class LivePageReader {
     final start = all.where((line) => heading.hasMatch(line.text)).firstOrNull;
     if (start == null) return null;
     final height = start.box.height;
+    bool aligned(LiveResultLine line) => (line.box.left - start.box.left).abs() <= math.max(0.06, 3 * height);
     final picked = [start];
     for (final line in all) {
       if (identical(line, start) || line.box.top < start.box.top) continue;
       // A line can start a little left of the column when the panel beside
       // it bled in ("SOURCES Buttermilk, Butter"), as long as it runs on
       // across the column.
-      final aligned = (line.box.left - start.box.left).abs() <= math.max(0.06, 3 * height);
       final bled = line.box.left < start.box.left &&
-          line.box.left >= start.box.left - 0.12 &&
+          line.box.left >= start.box.left - 0.2 &&
           line.box.right >= start.box.left + 0.25;
-      if (!aligned && !bled) continue;
+      if (!aligned(line) && !bled) continue;
       if (line.box.top - picked.last.box.bottom > 3 * height) break;
       // The distributor's address follows the list, not part of it.
       if (_distributor.hasMatch(line.text)) break;
@@ -449,9 +472,30 @@ class LivePageReader {
           });
     }
 
+    // Two reads of one printed row ("Carrots, Celery," under "Carrots,
+    // Celery, Cooked White"): keep the confirmed one, then the one that
+    // stays inside the column (no "Serving size" from the next panel),
+    // then the fuller one.
+    final rights = [for (final line in picked) line.box.right]..sort();
+    final edge = rights[rights.length ~/ 2] + 0.08;
+    int rank(LiveResultLine line) => (line.settled ? 4 : 0) + (line.box.right <= edge ? 2 : 0);
+    final doubled = <LiveResultLine>{};
+    for (final (i, a) in picked.indexed) {
+      for (final b in picked.skip(i + 1)) {
+        if (identical(a, start) || identical(b, start) || doubled.contains(a) || doubled.contains(b)) continue;
+        // Rows of one column never share most of their height, whatever
+        // was read in them ("Mod Fed Food Starch." over "Modified Food
+        // Starch."); a lighter overlap needs matching words.
+        final overlap = a.box.verticalOverlap(b.box);
+        if (overlap < 0.4 || (overlap < 0.8 && !_related(a.text, b.text))) continue;
+        final first = rank(a), second = rank(b);
+        doubled.add(first != second ? (first > second ? b : a) : (a.text.length >= b.text.length ? b : a));
+      }
+    }
     return [
       for (final line in picked)
-        if (identical(line, start) || !echo(line)) line.text
+        if (identical(line, start) || (!echo(line) && !doubled.contains(line)))
+          aligned(line) ? line.text : _withoutBleed(line.text)
     ].join('\n');
   }
 
