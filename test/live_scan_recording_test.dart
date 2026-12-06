@@ -55,6 +55,36 @@ void main() {
     expect(text, isNot(contains('Total Sugars 3%')), reason: 'Total Sugars has no % Daily Value');
   });
 
+  test("a third scan: misreads and other rows' values are kept out", () {
+    final reader = LiveNutritionReader();
+    for (final frame in soupCan('live_scan_soup_can_3')) {
+      reader.add(frame);
+    }
+    final text = reader.text;
+    printOnFailure(text);
+    expect(text, contains('Calories 110'));
+    expect(text, contains('Total Fat 4%'));
+    expect(text, contains('Cholesterol 15mg 6%'));
+    expect(text, contains('Sodium 690mg 30%'));
+    expect(text, contains('Total Carbohydrate 5%'));
+    expect(text, isNot(contains('47%')), reason: 'a rare misread of 4%');
+    expect(text, isNot(contains('Dietary Fiber 15g')), reason: 'that is the carbohydrate amount');
+    expect(text, isNot(contains('04mg')));
+  });
+
+  test('amounts are checked against their unit and percent', () {
+    final reader = LiveNutritionReader();
+    LiveLine at(String text, double left, double top) => LiveLine(text, LiveBox(left, top, left + 0.2, top + 0.02));
+    for (var i = 0; i < 3; i++) {
+      reader.add(LiveFrame([
+        at('Sodium', 0.1, 0.30), at('690mg 30%', 0.5, 0.30),
+        at('Total Carbohydrate', 0.1, 0.34), at('690mg 5%', 0.5, 0.34),
+        at('Dietary Fiber', 0.1, 0.38), at('15g 3%', 0.5, 0.38),
+      ]));
+    }
+    expect(reader.text, 'Nutrition Facts\nSodium 690mg 30%\nTotal Carbohydrate 5%\nDietary Fiber 3%');
+  });
+
   test('keeps the ingredient list in order on the same scan', () {
     final reader = LivePageReader();
     for (final frame in soupCan()) {

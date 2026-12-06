@@ -94,24 +94,57 @@ class LiveNutritionReader {
       // The per-serving amount comes before the first percent; an amount
       // after it is the per-container column of a two-column label.
       final amount = matches.where((match) => match[1] != null && (percent == null || match.end <= percent.start)).lastOrNull;
-      if (amount != null && _plausible(amount[1]!, amount[2]!)) {
+      if (amount != null && _plausible(name, amount[1]!, amount[2]!)) {
         _vote(_amounts, name, '${amount[1]!.replaceAll(',', '.')}${amount[2]!.toLowerCase()}');
       }
       // US labels give no % Daily Value for these: a percent here is a
       // neighbouring row's.
-      if (percent != null && name != 'trans fat' && name != 'total sugars') _vote(_percents, name, '${percent[3]}%');
+      if (percent != null && !_noPercent.contains(name) && !percent[3]!.startsWith(RegExp(r'0\d'))) {
+        _vote(_percents, name, '${percent[3]}%');
+      }
     }
   }
 
-  /// Amounts a serving can hold: "67635mg" is "6%35mg" misread.
-  static bool _plausible(String number, String unit) {
-    final value = double.tryParse(number.replaceAll(',', '.'));
+  /// US labels give no % Daily Value for these (protein only rarely): a
+  /// percent read beside them is a neighbouring row's.
+  static const _noPercent = {'trans fat', 'total sugars', 'protein'};
+
+  /// FDA Daily Values, to check an amount against its percent.
+  static const _daily = {
+    'total fat': (78.0, 'g'), 'saturated fat': (20.0, 'g'), 'cholesterol': (300.0, 'mg'),
+    'sodium': (2300.0, 'mg'), 'total carbohydrate': (275.0, 'g'), 'dietary fiber': (28.0, 'g'),
+    'added sugars': (50.0, 'g'), 'vitamin d': (20.0, 'mcg'), 'calcium': (1300.0, 'mg'),
+    'iron': (18.0, 'mg'), 'potassium': (4700.0, 'mg'),
+  };
+
+  static const _grams = {'total fat', 'saturated fat', 'trans fat', 'total carbohydrate', 'dietary fiber',
+    'total sugars', 'added sugars', 'protein'};
+
+  /// The unit each nutrient is printed in, and amounts a serving can hold:
+  /// "67635mg" is "6%35mg" misread, "04mg" a smudged "0.4mg".
+  static bool _plausible(String name, String number, String unit) {
+    final text = number.replaceAll(',', '.');
+    if (RegExp(r'^0\d').hasMatch(text)) return false;
+    final value = double.tryParse(text);
     if (value == null) return false;
-    return switch (unit.toLowerCase()) {
+    final lower = unit.toLowerCase();
+    final expected = _grams.contains(name) ? 'g' : (name == 'vitamin d' ? 'mcg' : 'mg');
+    if (lower != expected && !(name == 'vitamin d' && lower == 'mg')) return false;
+    return switch (lower) {
       'g' => value <= 100,
       'mg' => value <= 5000,
       _ => value <= 2000,
     };
+  }
+
+  /// Whether an amount and its percent agree (labels round both).
+  static bool _consistent(String name, String amount, String percent) {
+    final daily = _daily[name];
+    final value = double.tryParse(amount.replaceAll(RegExp(r'[a-z]'), ''));
+    final shown = double.tryParse(percent.replaceAll('%', ''));
+    if (daily == null || value == null || shown == null) return true;
+    final expected = value / daily.$1 * 100;
+    return (expected - shown).abs() <= 2 + shown * 0.25;
   }
 
   @visibleForTesting
@@ -148,7 +181,10 @@ class LiveNutritionReader {
       if (kept.isEmpty) continue;
       final best = kept.first;
       final runnerUp = kept.length > 1 ? kept[1].value : 0;
-      if (best.value > runnerUp && best.value >= 2) winners[name] = best.key;
+      final total = options.fold(0, (sum, option) => sum + option.value);
+      // A rare misread must not win just because the right value was
+      // another row's.
+      if (best.value > runnerUp && best.value >= 2 && best.value * 3 >= total) winners[name] = best.key;
     }
     return winners;
   }
@@ -157,6 +193,9 @@ class LiveNutritionReader {
   /// percent was read clearly), or empty if too little was read.
   String get text {
     final amounts = _winners(_amounts), percents = _winners(_percents);
+    // An amount that disagrees with its percent ("Dietary Fiber 15g 3%")
+    // came from another row; the percent is the better-read of the two.
+    amounts.removeWhere((key, amount) => percents[key] != null && !_consistent(key, amount, percents[key]!));
     // A row whose small amount was never read clearly still shows its
     // percent, for the person to add the amount from the package.
     final rows = [
