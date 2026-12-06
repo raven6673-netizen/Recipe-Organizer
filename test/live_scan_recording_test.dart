@@ -237,4 +237,43 @@ void main() {
     // does not finish by itself; the person stops and checks it.
     expect(stopped, isFalse);
   });
+
+  test('a steady sweep with a misread heading gives one clean line per row the review accepts', () {
+    final page = LivePageReader();
+    for (final frame in soupCan('live_sweep_soup_can_5')) {
+      page.add(frame);
+    }
+    final column = page.columnFrom(LivePageReader.ingredientsHeading)!;
+    printOnFailure(column);
+    var at = -1;
+    for (final part in [
+      'Chlcken Broth',
+      'Carrots, Celery, Cooked White',
+      'Chicken Meat, Egg Noodle',
+      'Modified Food Starch',
+      'less than 2%',
+      'Oil, Salt',
+      'Potassium Chloride',
+      'Yeast Extract',
+      'Concentrate, Natural Flavor',
+      'Isolate, Whey Powder',
+      'Onion Powder',
+      'Buttermilk',
+      'Lecithin',
+      'CONTAINS EGG, MILK, SOY AND',
+      'WHEAT INGREDIENTS.'
+    ]) {
+      final next = column.indexOf(part);
+      expect(next, greaterThan(at), reason: '"$part" missing or out of order');
+      at = next;
+    }
+    // Second, rougher reads logged a row away are left out.
+    for (final stray in ['Carots, Celery', 'MoGified']) {
+      expect(column, isNot(contains(stray)));
+    }
+    // The sweep writes the heading out properly, so the review sees it.
+    final written = column.replaceFirst(LivePageReader.ingredientsHeading, 'Ingredients');
+    expect(written, startsWith('Ingredients: Chlcken Broth'));
+    expect(PantryPrintedLabel.ingredientsPhoto(written).hasHeading, isTrue);
+  });
 }

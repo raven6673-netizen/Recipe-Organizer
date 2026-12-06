@@ -108,7 +108,10 @@ class _PantrySweepPageState extends State<PantrySweepPage> with WidgetsBindingOb
     // When the whole ingredient column fits in view, the lines under the
     // "Ingredients" heading read cleaner than strips stitched as the can
     // turned; stitching is for lists that wrap out of view.
-    final column = _page.columnFrom(LivePageReader.ingredientsHeading)?.trim() ?? '';
+    // A misread heading ("Ingredlents:") is written out properly, so the
+    // review recognises where the list starts.
+    final column = (_page.columnFrom(LivePageReader.ingredientsHeading)?.trim() ?? '')
+        .replaceFirst(LivePageReader.ingredientsHeading, 'Ingredients');
     final wrapped = _wrap.text.trim();
     final flat = _page.text.trim();
     final best = column.isNotEmpty && _words(column) * 2 >= _words(wrapped) ? column : wrapped;

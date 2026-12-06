@@ -500,7 +500,7 @@ class LivePageReader {
       final words = LiveText.key(line.text).split(' ');
       return words.length <= 3 &&
           picked.any((other) {
-            if (identical(other, line) || other.text.length < line.text.length * 2) return false;
+            if (identical(other, line) || other.text.length * 2 < line.text.length * 3) return false;
             // A piece on the same row as a fuller line is a cut-off part of it
             // ("noina" from "(semolina"), so a looser match will do.
             final minimum = other.box.verticalOverlap(line.box) >= 0.5 ? 0.6 : 0.75;
@@ -564,9 +564,25 @@ class LivePageReader {
     }
     // A line starting left of the heading carries words from the panel
     // beside it ("LSURCS Buttermilk").
+    // An unconfirmed second read of a confirmed row, logged a row away
+    // while the can turned ("Carots, Celery," below "Carrots, Celery,
+    // Cooked White"): it starts like that row and shares half its words.
+    bool stray(LiveResultLine line) {
+      if (line.settled) return false;
+      final words = _bareWords(line.text);
+      if (words.isEmpty) return false;
+      bool same(String a, String b) => LiveText.similarity(a, b) >= 0.75 || (b.length > a.length && b.startsWith(a));
+      return picked.any((row) {
+        if (identical(row, line) || !row.settled || doubled.contains(row)) return false;
+        final others = _bareWords(row.text);
+        if (others.isEmpty || !same(words.first, others.first)) return false;
+        return words.where((word) => others.any((other) => same(word, other))).length * 2 >= words.length;
+      });
+    }
+
     final kept = [
       for (final line in picked)
-        if (identical(line, start) || (!echo(line) && !doubled.contains(line))) line,
+        if (identical(line, start) || (!echo(line) && !doubled.contains(line) && !stray(line))) line,
     ];
     final confirmed = kept.where((line) => line.settled).length;
     return (
