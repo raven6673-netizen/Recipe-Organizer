@@ -53,7 +53,9 @@ void main() {
     expect(text, contains('Total Fat 4%'));
     expect(text, contains('Total Carbohydrate'));
     expect(text, isNot(contains('67635mg')), reason: '"6%35mg" misread once');
-    expect(text, isNot(contains('Saturated Fat 4%')), reason: 'that percent is the Total Fat row');
+    // Both fat rows print 4% on this can (3g and about 0.74g): neighbouring
+    // rows can share a value.
+    expect(text, contains('Saturated Fat 4%'));
     expect(text, isNot(contains('Total Sugars 3%')), reason: 'Total Sugars has no % Daily Value');
   });
 
@@ -277,5 +279,27 @@ void main() {
     final written = column.replaceFirst(LivePageReader.ingredientsHeading, 'Ingredients');
     expect(written, startsWith('Ingredients: Chlcken Broth'));
     expect(PantryPrintedLabel.ingredientsPhoto(written).hasHeading, isTrue);
+  });
+
+  test('reads the Creamy Chicken & Homestyle Noodles can as printed', () {
+    // Checked against a photo of the label: every row the reader gives is
+    // right, including rows that share a value with the row above.
+    final reader = LiveNutritionReader();
+    for (final frame in soupCan('live_scan_soup_can_homestyle')) {
+      reader.add(frame);
+    }
+    final text = reader.text;
+    printOnFailure(text);
+    for (final row in [
+      'Calories 120', 'Total Fat 4.5g 5%', 'Saturated Fat 5%', 'Cholesterol 20mg 7%', 'Sodium 670mg 29%',
+      'Total Carbohydrate 16g 6%', 'Dietary Fiber 3%', 'Total Sugars 2g', 'Vitamin D 0%', 'Calcium 0%',
+      'Potassium 360mg 8%',
+    ]) {
+      expect(text.split('\n'), contains(row));
+    }
+    // Never the per-can column (260, 9g 12%, 1430mg 62%, 770mg 15%).
+    for (final perCan in ['260', '12%', '1430mg', '62%', '770mg']) {
+      expect(text, isNot(contains(perCan)));
+    }
   });
 }

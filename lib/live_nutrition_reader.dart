@@ -179,7 +179,10 @@ class LiveNutritionReader {
         for (final option in options)
           if (!neighbours.any((other) {
             final top = ranked[other]?.first;
-            return top != null && top.key == option.key && top.value > option.value;
+            // Neighbouring rows can print the same value (Total Fat 5%,
+            // Saturated Fat 5%): only a much weaker reading is the
+            // neighbour's.
+            return top != null && top.key == option.key && top.value > 2 * option.value;
           }))
             option,
       ];
