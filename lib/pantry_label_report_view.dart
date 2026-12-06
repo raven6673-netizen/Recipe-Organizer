@@ -70,8 +70,9 @@ class PantryLabelReportPanel extends StatelessWidget {
                   Text(allergen.name, style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w600)),
                   Text(
                     [
-                      if (allergen.stated) 'In the Contains statement',
-                      if (allergen.evidence.isNotEmpty) 'Listed as ${allergen.evidence.join(', ')}',
+                      if (allergen.stated) 'In Contains statement',
+                      if (allergen.evidence.isNotEmpty)
+                        '${allergen.stated ? '' : 'Listed as '}${allergen.evidence.take(2).join(', ')}',
                     ].join(' · '),
                     style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                   ),
