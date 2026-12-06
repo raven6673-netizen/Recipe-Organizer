@@ -152,7 +152,7 @@ void main() {
     expect(find.textContaining('Total Carbohydrate 15g 5%'), findsOneWidget);
   });
 
-  for (final name in ['live_sweep_soup_can', 'live_sweep_soup_can_2']) {
+  for (final name in ['live_sweep_soup_can', 'live_sweep_soup_can_2', 'live_sweep_soup_can_3']) {
     test('a sweep around the can ($name) reads the ingredient column in order, allergens included', () {
       final page = LivePageReader();
       for (final frame in soupCan(name)) {

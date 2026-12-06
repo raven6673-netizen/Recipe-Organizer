@@ -48,6 +48,7 @@ class AndroidLiveTextCamera implements LiveTextCamera {
   final _clock = Stopwatch();
   int _lastRead = -1 << 20;
   int _errors = 0;
+  final _light = LiveLight();
 
   static const _orientation = {
     DeviceOrientation.portraitUp: 0,
@@ -90,8 +91,8 @@ class AndroidLiveTextCamera implements LiveTextCamera {
     });
   }
 
-  Future<void> _read(CameraController controller, CameraImage frame,
-      ValueChanged<LiveFrame> onFrame, VoidCallback onCameraError) async {
+  Future<void> _read(CameraController controller, CameraImage frame, ValueChanged<LiveFrame> onFrame,
+      VoidCallback onCameraError) async {
     try {
       final offset = _orientation[controller.value.deviceOrientation];
       if (offset == null || frame.format.group != ImageFormatGroup.nv21 || frame.planes.length != 1) {
@@ -103,8 +104,18 @@ class AndroidLiveTextCamera implements LiveTextCamera {
       if (inputRotation == null || plane.bytes.length != frame.width * frame.height * 3 ~/ 2) {
         throw StateError('Unexpected NV21 buffer');
       }
-      final sharpness = LiveSharpness.ofLuma(plane.bytes, frame.width, frame.height, plane.bytesPerRow,
-          step: math.max(4, frame.width ~/ 320));
+      final step = math.max(4, frame.width ~/ 320);
+      final sharpness = LiveSharpness.ofLuma(plane.bytes, frame.width, frame.height, plane.bytesPerRow, step: step);
+      final brightness =
+          LiveSharpness.brightness(plane.bytes, frame.width, frame.height, plane.bytesPerRow, step: step);
+      // Low light blurs and blots small print: turn the light on by itself.
+      if (_light.add(brightness)) {
+        try {
+          await controller.setFlashMode(FlashMode.torch);
+        } catch (_) {
+          // Phones without a light keep reading as they are.
+        }
+      }
       final result = await _recognizer!.processImage(InputImage.fromBytes(
         bytes: plane.bytes,
         metadata: InputImageMetadata(
@@ -120,7 +131,7 @@ class AndroidLiveTextCamera implements LiveTextCamera {
       final width = (sideways ? frame.height : frame.width).toDouble();
       final height = (sideways ? frame.width : frame.height).toDouble();
       if (!_closed && _reading) {
-        final live = liveFrameOf(result, width, height, sharpness: sharpness);
+        final live = liveFrameOf(result, width, height, sharpness: sharpness, brightness: brightness);
         _record(live);
         onFrame(live);
       }
@@ -136,8 +147,8 @@ class AndroidLiveTextCamera implements LiveTextCamera {
   void _record(LiveFrame frame) {
     if (!kDebugMode) return;
     try {
-      _recording ??= File('${Directory.systemTemp.path}/live-scan-${DateTime.now().millisecondsSinceEpoch}.jsonl')
-          .openWrite();
+      _recording ??=
+          File('${Directory.systemTemp.path}/live-scan-${DateTime.now().millisecondsSinceEpoch}.jsonl').openWrite();
       _recording!.writeln(jsonEncode(frame.toJson()));
     } catch (_) {
       // Recording is a debugging aid only.
@@ -193,19 +204,62 @@ class AndroidLiveTextCamera implements LiveTextCamera {
 
 /// Turns an ML Kit result into a [LiveFrame] with boxes as fractions of the
 /// picture, so frames of any size can be compared.
-LiveFrame liveFrameOf(RecognizedText result, double width, double height, {double sharpness = 1}) {
+LiveFrame liveFrameOf(RecognizedText result, double width, double height, {double sharpness = 1, double? brightness}) {
   LiveBox box(Rect rect) => LiveBox(rect.left / width, rect.top / height, rect.right / width, rect.bottom / height);
   return LiveFrame([
     for (final block in result.blocks)
       for (final line in block.lines)
-        LiveLine(line.text, box(line.boundingBox), [
-          for (final element in line.elements) LiveWord(element.text, box(element.boundingBox)),
-        ], box(block.boundingBox)),
-  ], sharpness: sharpness);
+        LiveLine(
+            line.text,
+            box(line.boundingBox),
+            [
+              for (final element in line.elements) LiveWord(element.text, box(element.boundingBox)),
+            ],
+            box(block.boundingBox)),
+  ], sharpness: sharpness, brightness: brightness);
+}
+
+/// Decides when to turn the camera light on: after a few dark reads in a
+/// row, so a passing shadow does not switch it. Once on, it stays on until
+/// the camera closes; with the light on the picture is no longer dark, so
+/// switching off by brightness would flicker.
+class LiveLight {
+  LiveLight({this.dark = 0.3, this.reads = 4});
+
+  /// Brightness below which a read counts as dark.
+  final double dark;
+
+  /// Dark reads in a row before the light goes on.
+  final int reads;
+  int _dark = 0;
+  bool on = false;
+
+  /// Whether to turn the light on now.
+  bool add(double brightness) {
+    if (on) return false;
+    _dark = brightness < dark ? _dark + 1 : 0;
+    if (_dark < reads) return false;
+    on = true;
+    return true;
+  }
 }
 
 class LiveSharpness {
   const LiveSharpness._();
+
+  /// Mean brightness of the middle half of a frame, 0 (black) to 1.
+  static double brightness(Uint8List luma, int width, int height, int stride, {int step = 4}) {
+    var count = 0, sum = 0;
+    for (var y = height ~/ 4; y < height - height ~/ 4; y += step) {
+      final row = y * stride;
+      for (var x = width ~/ 4; x < width - width ~/ 4; x += step) {
+        if (row + x >= luma.length) continue;
+        sum += luma[row + x];
+        count++;
+      }
+    }
+    return count == 0 ? 0 : sum / count / 255;
+  }
 
   /// How sharp the middle of a camera frame is, from 0 (blurred) toward 1.
   ///

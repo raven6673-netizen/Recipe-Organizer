@@ -25,6 +25,8 @@ class _PantrySweepPageState extends State<PantrySweepPage> with WidgetsBindingOb
   static int _words(String text) => text.split(RegExp(r'\s+')).where((word) => word.isNotEmpty).length;
   LiveWrapReader _wrap = LiveWrapReader();
   LivePageReader _page = LivePageReader();
+  LiveColumnWatch _watch = LiveColumnWatch();
+  ({String text, int lines, int confirmed, bool complete})? _column;
   Timer? _limit;
   bool _starting = false, _active = false, _finishing = false;
   String? _message;
@@ -50,6 +52,8 @@ class _PantrySweepPageState extends State<PantrySweepPage> with WidgetsBindingOb
     setState(() {
       _wrap = LiveWrapReader();
       _page = LivePageReader();
+      _watch = LiveColumnWatch();
+      _column = null;
       _message = null;
       _starting = true;
       _camera = camera;
@@ -57,10 +61,16 @@ class _PantrySweepPageState extends State<PantrySweepPage> with WidgetsBindingOb
     try {
       await camera.start((frame) {
         if (!mounted || !_active || _finishing) return;
-        final before = _wrap.words;
         _wrap.add(frame);
         _page.add(frame);
-        if (_wrap.words != before) setState(() {});
+        _column = _page.columnOf(_ingredientsHeading);
+        // Stop by itself once every line of the list is confirmed and the
+        // words have held steady.
+        if (_watch.add(_column)) {
+          unawaited(_stop());
+          return;
+        }
+        setState(() {});
       }, () {
         if (mounted && _active) unawaited(_stop(cameraFailed: true));
       });
@@ -146,7 +156,7 @@ class _PantrySweepPageState extends State<PantrySweepPage> with WidgetsBindingOb
                 child: Text(_active
                     ? 'Keep the phone steady and turn the can slowly in one direction. '
                         'Only the middle of the picture is read, so every word passes through it. '
-                        'Stop after the full ingredient list and warnings pass through.'
+                        'The scan stops by itself once the whole list and warnings are confirmed.'
                     : 'Aim at the Ingredients heading. Tap Start and wait for the live camera before rotating.'),
               ),
               Expanded(
@@ -166,7 +176,17 @@ class _PantrySweepPageState extends State<PantrySweepPage> with WidgetsBindingOb
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (_active) Text('Words read: ${_wrap.words}'),
+                    if (_active)
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(switch (_column) {
+                          null => 'Words read: ${_wrap.words}. Looking for the Ingredients heading…',
+                          final column when column.complete =>
+                            'All ${column.lines} lines confirmed. Holding steady to finish…',
+                          final column => 'Lines confirmed: ${column.confirmed} of ${column.lines}',
+                        }),
+                      ),
+                    if (_active) const SizedBox(height: 8),
                     FilledButton(
                       onPressed: _starting || _finishing
                           ? null

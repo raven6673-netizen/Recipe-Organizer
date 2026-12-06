@@ -43,9 +43,13 @@ class LiveLine {
 
 /// One camera frame's text, with how sharp the frame was (higher is sharper).
 class LiveFrame {
-  const LiveFrame(this.lines, {this.sharpness = 1});
+  const LiveFrame(this.lines, {this.sharpness = 1, this.brightness});
   final List<LiveLine> lines;
   final double sharpness;
+
+  /// Mean brightness of the middle of the picture, 0 (black) to 1, when
+  /// the camera measured it.
+  final double? brightness;
 
   /// A compact form, so scans recorded on a phone can be replayed in tests.
   Map<String, Object?> toJson() {
@@ -54,6 +58,7 @@ class LiveFrame {
         ];
     return {
       's': (sharpness * 1000).round() / 1000,
+      if (brightness case final value?) 'v': (value * 1000).round() / 1000,
       'l': [
         for (final line in lines)
           {
@@ -85,7 +90,7 @@ class LiveFrame {
                   if (word case [final String text, ...final rest]) LiveWord(text, box(rest)),
               ],
               line['k'] == null ? null : box(line['k'])),
-    ], sharpness: (json['s']! as num).toDouble());
+    ], sharpness: (json['s']! as num).toDouble(), brightness: (json['v'] as num?)?.toDouble());
   }
 }
 
@@ -428,10 +433,16 @@ class LivePageReader {
   /// with the heading's left edge, from the heading down until a gap. Text
   /// printed beside the column (a nutrition table, a barcode) is left out.
   /// Null when no line matches [heading].
-  String? columnFrom(RegExp heading) {
+  String? columnFrom(RegExp heading) => columnOf(heading)?.text;
+
+  /// The column under [heading] with its lines, and whether it is
+  /// complete: its end was seen (the allergen sentence, an address or a
+  /// gap below) and every line in it is confirmed.
+  ({String text, int lines, int confirmed, bool complete})? columnOf(RegExp heading) {
     final all = lines;
     final start = all.where((line) => heading.hasMatch(line.text)).firstOrNull;
     if (start == null) return null;
+    var ended = false;
     final height = start.box.height;
     bool aligned(LiveResultLine line) => (line.box.left - start.box.left).abs() <= math.max(0.06, 3 * height);
     final picked = [start];
@@ -444,12 +455,21 @@ class LivePageReader {
           line.box.left >= start.box.left - 0.2 &&
           line.box.right >= start.box.left + 0.25;
       if (!aligned(line) && !bled) continue;
-      if (line.box.top - picked.last.box.bottom > 3 * height) break;
+      if (line.box.top - picked.last.box.bottom > 3 * height) {
+        ended = true;
+        break;
+      }
       // The distributor's address follows the list, not part of it.
-      if (_distributor.hasMatch(line.text)) break;
+      if (_distributor.hasMatch(line.text)) {
+        ended = true;
+        break;
+      }
       picked.add(line);
       // The allergen statement ends the list once its sentence ends.
-      if (picked.any((other) => _allergens.hasMatch(other.text)) && line.text.trimRight().endsWith('.')) break;
+      if (picked.any((other) => _allergens.hasMatch(other.text)) && line.text.trimRight().endsWith('.')) {
+        ended = true;
+        break;
+      }
     }
     // A short piece whose words all sit in a fuller line of the column
     // was logged in the wrong place while the item turned.
@@ -487,16 +507,33 @@ class LivePageReader {
         // was read in them ("Mod Fed Food Starch." over "Modified Food
         // Starch."); a lighter overlap needs matching words.
         final overlap = a.box.verticalOverlap(b.box);
-        if (overlap < 0.4 || (overlap < 0.8 && !_related(a.text, b.text))) continue;
+        // An unconfirmed scrap on a confirmed row ("bofed" on "Modified
+        // Food Starch") is a misread of part of it.
+        final scrap = overlap >= 0.5 && a.settled != b.settled;
+        if (!scrap && (overlap < 0.4 || (overlap < 0.8 && !_related(a.text, b.text)))) continue;
         final first = rank(a), second = rank(b);
         doubled.add(first != second ? (first > second ? b : a) : (a.text.length >= b.text.length ? b : a));
       }
     }
-    return [
+    // A line starting left of the heading carries words from the panel
+    // beside it ("LSURCS Buttermilk").
+    final kept = [
       for (final line in picked)
-        if (identical(line, start) || (!echo(line) && !doubled.contains(line)))
-          aligned(line) ? line.text : _withoutBleed(line.text)
-    ].join('\n');
+        if (identical(line, start) || (!echo(line) && !doubled.contains(line))) line,
+    ];
+    final confirmed = kept.where((line) => line.settled).length;
+    return (
+      text: [
+        for (final line in kept) line.box.left < start.box.left - 0.03 ? _withoutBleed(line.text) : line.text,
+      ].join('\n'),
+      lines: kept.length,
+      confirmed: confirmed,
+      // An allergen statement must be read to its end ("…SOY AND" is not).
+      complete: ended &&
+          kept.length >= 3 &&
+          confirmed == kept.length &&
+          (!kept.any((line) => _allergens.hasMatch(line.text)) || kept.last.text.trimRight().endsWith('.')),
+    );
   }
 
   /// Lines grouped into paragraphs, top to bottom. Lines whose paragraphs
@@ -722,5 +759,28 @@ class LiveSteadyWatch {
     final sharp = frame.sharpness >= _sharpest * 0.8;
     _steady = still && sharp ? _steady + 1 : 0;
     return _steady >= steadyFrames;
+  }
+}
+
+/// Decides when a column scan can stop by itself: the column is complete
+/// and its words have not changed for [steadyFrames] reads in a row.
+class LiveColumnWatch {
+  LiveColumnWatch({this.steadyFrames = 10, this.minimumFrames = 20});
+
+  /// Reads in a row with the same words (about 1.5 to 3 seconds).
+  final int steadyFrames;
+
+  /// Reads before stopping at all, so a first rough pass is not kept.
+  final int minimumFrames;
+  int _frames = 0, _steady = 0;
+  String? _last;
+
+  /// Whether to stop after this read of the column.
+  bool add(({String text, int lines, int confirmed, bool complete})? column) {
+    _frames++;
+    final words = column?.text.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+    _steady = column != null && column.complete && words == _last ? _steady + 1 : 0;
+    _last = words;
+    return _frames >= minimumFrames && _steady >= steadyFrames;
   }
 }
