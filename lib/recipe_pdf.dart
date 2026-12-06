@@ -1,3 +1,4 @@
+import 'recipe_lines.dart';
 import 'recipe_cook_estimate.dart';
 import 'dart:typed_data';
 import 'dart:convert';
@@ -40,7 +41,7 @@ class RecipePdf {
         heading('Ingredients'),
         for (final line in recipe.ingredients) pw.Padding(padding: const pw.EdgeInsets.only(bottom: 3), child: pw.Text('- ${safe(Ingredient.parse(line).display(recipe.servings, target, metric: units == 'Metric', us: units == 'US'))}')),
         heading('Instructions'),
-        for (var i = 0; i < recipe.steps.length; i++) pw.Padding(padding: const pw.EdgeInsets.only(bottom: 5), child: pw.Text('${i+1}. ${safe(recipe.steps[i])}')),
+        for (var i = 0; i < recipe.steps.length; i++) pw.Padding(padding: const pw.EdgeInsets.only(bottom: 5), child: pw.Text('${i+1}. ${safe(RecipeLines.step(recipe.steps[i]))}')),
         if (notes && recipe.notes.isNotEmpty) ...[heading('Personal notes'), pw.Text(safe(recipe.notes))],
       ],
     ));

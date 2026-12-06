@@ -1,3 +1,4 @@
+import 'recipe_lines.dart';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -97,8 +98,8 @@ class RecipeTextDraft {
           firstLine = line.replaceFirst(RegExp(r'^#{1,6}\s+'), '').trim();
         }
       }
-      if (section == 1) ingredients.add(line);
-      if (section == 2) steps.add(line);
+      if (section == 1 && RecipeLines.ingredient(line).isNotEmpty) ingredients.add(RecipeLines.ingredient(line));
+      if (section == 2 && RecipeLines.step(line).isNotEmpty) steps.add(RecipeLines.step(line));
     }
     final candidate = explicitTitle ?? firstLine;
     final useTitle = (ingredients.isNotEmpty || steps.isNotEmpty) && candidate != null &&
@@ -616,7 +617,7 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
             ]),
             _section(context, 'Ingredients', [
               if (recipe.ingredients.isEmpty) const Text('No ingredients added.'),
-              for (final line in recipe.ingredients)
+              for (final line in RecipeLines.ingredients(recipe.ingredients))
                 Padding(padding: const EdgeInsets.symmetric(vertical: 4),
                     child: SelectableText('• $line')),
             ]),
@@ -628,10 +629,9 @@ class _RecipeCardPageState extends State<RecipeCardPage> {
               ]),
             _section(context, 'Instructions', [
               if (recipe.steps.isEmpty) const Text('No instructions added.'),
-              for (final (index, line) in recipe.steps.indexed)
+              for (final (index, line) in RecipeLines.steps(recipe.steps).indexed)
                 Padding(padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: SelectableText(RegExp(r'^\d+(?:[.)]\s*|\s+)').hasMatch(line)
-                        ? line : '${index + 1}. $line')),
+                    child: SelectableText('${index + 1}. $line')),
             ]),
             if (recipe.notes.isNotEmpty)
               _section(context, 'Notes', [SelectableText(recipe.notes)]),
@@ -1334,7 +1334,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
       const SizedBox(height: 24),
       FilledButton(onPressed: recognizing || acquiringScans || importingWebsite ? null : () {
         if (!form.currentState!.validate()) return;
-        Navigator.pop(context, Recipe(id: widget.recipe?.id ?? DateTime.now().microsecondsSinceEpoch.toString(), title: title.text.trim(), ingredients: lines(ingredients.text), steps: lines(steps.text), favorite: widget.recipe?.favorite ?? false, servings: int.parse(servings.text), prepMinutes: int.parse(prep.text), cookMinutes: int.parse(cook.text), category: category.text.trim(), notes: notes.text.trim(), photoBase64: photoBase64, originalSource: widget.recipe?.originalSource.isNotEmpty == true ? widget.recipe!.originalSource : source.text, sourceImageBase64: scanPages.isEmpty ? '' : scanPages.first, sourceImageExtraBase64: scanPages.skip(1).toList(), sourceImageQuarterTurns: List.of(scanTurns), sourcePdfBase64: sourcePdfBase64));
+        Navigator.pop(context, Recipe(id: widget.recipe?.id ?? DateTime.now().microsecondsSinceEpoch.toString(), title: title.text.trim(), ingredients: RecipeLines.ingredients(lines(ingredients.text)), steps: RecipeLines.steps(lines(steps.text)), favorite: widget.recipe?.favorite ?? false, servings: int.parse(servings.text), prepMinutes: int.parse(prep.text), cookMinutes: int.parse(cook.text), category: category.text.trim(), notes: notes.text.trim(), photoBase64: photoBase64, originalSource: widget.recipe?.originalSource.isNotEmpty == true ? widget.recipe!.originalSource : source.text, sourceImageBase64: scanPages.isEmpty ? '' : scanPages.first, sourceImageExtraBase64: scanPages.skip(1).toList(), sourceImageQuarterTurns: List.of(scanTurns), sourcePdfBase64: sourcePdfBase64));
       }, child: const Text('Save recipe')),
     ]))),
   );

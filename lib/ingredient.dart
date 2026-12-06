@@ -1,11 +1,15 @@
+import 'recipe_lines.dart';
+
 class Ingredient {
   const Ingredient(this.original, this.quantity, this.unit, this.name);
   final String original, unit, name;
   final double? quantity;
   static const factors = <String, double>{'tsp': 4.92892159375, 'tbsp': 14.78676478125, 'cup': 236.5882365, 'fl oz': 29.5735295625, 'ml': 1, 'l': 1000, 'g': 1, 'kg': 1000, 'oz': 28.349523125, 'lb': 453.59237};
   static const aliases = <String, String>{'cups':'cup','teaspoon':'tsp','teaspoons':'tsp','tablespoon':'tbsp','tablespoons':'tbsp','grams':'g','kilograms':'kg','pounds':'lb','ounces':'oz','lbs':'lb'};
-  static Ingredient parse(String original) {
-    var s = original.trim();
+  static Ingredient parse(String raw) {
+    // "• 1 cup flour" and "- 2 eggs" are list markers, not part of the line.
+    final original = RecipeLines.ingredient(raw);
+    var s = original;
     const fractions = {'½':'1/2','¼':'1/4','¾':'3/4','⅓':'1/3','⅔':'2/3','⅛':'1/8','⅜':'3/8','⅝':'5/8','⅞':'7/8'};
     fractions.forEach((key,value) { s = s.replaceAll(key, ' $value'); });
     s = s.trim();

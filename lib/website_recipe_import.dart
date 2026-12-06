@@ -1,3 +1,4 @@
+import 'recipe_lines.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -278,7 +279,7 @@ class WebsiteRecipeImport {
 
   static List<String> _ingredients(Object? data) {
     final items = data is List ? data : data is String ? data.split(RegExp(r'\r?\n')) : const [];
-    return items.take(250).map(_clean).where((line) => line.isNotEmpty).toList();
+    return items.take(250).map(_clean).map(RecipeLines.ingredient).where((line) => line.isNotEmpty).toList();
   }
 
   static Iterable<String> _instructions(Object? data, int depth) sync* {
@@ -289,7 +290,7 @@ class WebsiteRecipeImport {
       }
     } else if (data is String) {
       for (final line in data.split(RegExp(r'\r?\n|<br\s*/?>', caseSensitive: false))) {
-        final clean = _clean(line);
+        final clean = RecipeLines.step(_clean(line));
         if (clean.isNotEmpty) yield clean;
       }
     } else if (data is Map<String, dynamic>) {
