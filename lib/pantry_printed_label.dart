@@ -17,7 +17,7 @@ enum PantryPackagePanel {
   ingredientsOnly('Ingredients only'),
   claimsOnly('Claims and warnings'),
   directions('Cooking directions'),
-  wraparound('Ingredients around a can (multiple photos)');
+  wraparound('Turn the can to read the ingredients');
 
   const PantryPackagePanel(this.title);
   final String title;

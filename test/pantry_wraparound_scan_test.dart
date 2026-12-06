@@ -124,7 +124,7 @@ void main() {
     await tester.enterText(find.widgetWithText(TextFormField, 'Item name'), 'Test can');
     await tester.enterText(find.widgetWithText(TextFormField, 'Quantity'), '1');
     await tap('Scan package label');
-    await tap('Ingredients around a can (multiple photos)');
+    await tap('Turn the can to read the ingredients');
     await tap('Take first photo');
     await tap('Take next photo');
     expect(find.text('Photos read: 1 of 8'), findsOneWidget);

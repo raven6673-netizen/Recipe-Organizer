@@ -171,7 +171,7 @@ void main() {
 
     await tap('Test herb blend');
     await tap('Use package photo');
-    expect(find.text('Ingredients around a can (multiple photos)'), findsNothing);
+    expect(find.text('Turn the can to read the ingredients'), findsNothing);
     await tap('Ingredients only');
     await tap('Use reviewed label text');
     await tap('Scan package label');
