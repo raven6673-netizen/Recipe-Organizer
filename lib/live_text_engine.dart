@@ -220,7 +220,10 @@ class LivePageReader {
     // How far the page moved: the median offset of lines read before.
     final dx = <double>[], dy = <double>[];
     for (final line in lines) {
-      final match = _best(line, (track) => true, minimum: 0.75);
+      // Only nearby tracks: a hand moves the page a little between frames.
+      final match = _best(line, (track) =>
+          (track.box.centerY - line.box.centerY).abs() <= 0.2 &&
+          (track.box.centerX - line.box.centerX).abs() <= 0.3, minimum: 0.75);
       if (match != null) {
         dx.add(match.box.centerX - line.box.centerX);
         dy.add(match.box.centerY - line.box.centerY);
@@ -319,6 +322,9 @@ class LivePageReader {
   }
 
   /// Lines joined into rows where they sit side by side, top to bottom.
+  /// Pieces of one printed line are merged where they overlap (a partial
+  /// read beside the full one); lines across a wide gap, such as a column
+  /// gutter, stay on lines of their own.
   static List<String> rowsOf(List<LiveResultLine> lines) {
     final rows = <List<LiveResultLine>>[];
     for (final line in [...lines]..sort((a, b) => a.box.centerY.compareTo(b.box.centerY))) {
@@ -329,9 +335,44 @@ class LivePageReader {
         row.add(line);
       }
     }
-    return [
-      for (final row in rows) (row..sort((a, b) => a.box.left.compareTo(b.box.left))).map((line) => line.text).join(' '),
-    ];
+    final out = <String>[];
+    for (final row in rows) {
+      row.sort((a, b) => a.box.left.compareTo(b.box.left));
+      var words = row.first.text.split(RegExp(r'\s+'));
+      var right = row.first.box.right;
+      for (final line in row.skip(1)) {
+        final height = math.min(row.first.box.height, line.box.height);
+        final next = line.text.split(RegExp(r'\s+'));
+        if (line.box.left - right > 1.5 * height) {
+          out.add(words.join(' '));
+          words = next;
+        } else {
+          words = _joinWords(words, next);
+        }
+        right = math.max(right, line.box.right);
+      }
+      out.add(words.join(' '));
+    }
+    return out;
+  }
+
+  static bool _sameWord(String a, String b) => LiveText.similarity(a, b) >= (math.max(a.length, b.length) <= 3 ? 1 : 0.6);
+
+  /// [right] continues [left]: drop it if [left] already holds it, else
+  /// join at the longest overlap of [left]'s end with [right]'s start.
+  static List<String> _joinWords(List<String> left, List<String> right) {
+    for (var start = 0; start + right.length <= left.length; start++) {
+      if (Iterable<int>.generate(right.length).every((i) => _sameWord(left[start + i], right[i]))) return left;
+    }
+    for (var start = 0; start + left.length <= right.length; start++) {
+      if (Iterable<int>.generate(left.length).every((i) => _sameWord(right[start + i], left[i]))) return right;
+    }
+    for (var k = math.min(left.length, right.length); k >= 1; k--) {
+      if (Iterable<int>.generate(k).every((i) => _sameWord(left[left.length - k + i], right[i]))) {
+        return [...left, ...right.skip(k)];
+      }
+    }
+    return [...left, ...right];
   }
 }
 

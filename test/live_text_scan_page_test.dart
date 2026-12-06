@@ -48,7 +48,7 @@ void main() {
   }
 
   testWidgets('label scan votes over frames and keeps nutrition rows together', (tester) async {
-    ({String text, String? alignedNutrition})? result;
+    PantryLabelCapture? result;
     await open(tester, (context) async =>
         result = await PantryLabelScanner.capture(context: context, alignNutrition: true));
     expect(find.text('Live preview'), findsOneWidget);
@@ -64,7 +64,7 @@ void main() {
     expect(find.text('Lines read: 4 · confirmed: 4'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('use-live-text')));
     await tester.pumpAndSettle();
-    expect(result!.text, 'Nutrition Facts\nCalories 120\nTotal Fat 2g 3%');
+    expect(result!.text, 'Nutrition Facts\nCalories 120\nTotal Fat 2g\n3%');
     expect(result!.alignedNutrition, contains('Total Fat 2g 3%'));
     expect(camera.closes, 1);
   });
@@ -72,7 +72,7 @@ void main() {
   testWidgets('"Take a photo instead" falls back to the photo reader', (tester) async {
     PantryLabelScanner.testCapture = () async => 'From a photo';
     addTearDown(() => PantryLabelScanner.testCapture = null);
-    ({String text, String? alignedNutrition})? result;
+    PantryLabelCapture? result;
     await open(tester, (context) async => result = await PantryLabelScanner.capture(context: context));
     await tester.tap(find.text('Take a photo instead'));
     await tester.pumpAndSettle();
@@ -82,7 +82,7 @@ void main() {
   testWidgets('fine print and gallery never open the live camera', (tester) async {
     PantryLabelScanner.testCapture = () async => 'Photo';
     addTearDown(() => PantryLabelScanner.testCapture = null);
-    ({String text, String? alignedNutrition})? result;
+    PantryLabelCapture? result;
     await open(tester, (context) async =>
         result = await PantryLabelScanner.capture(context: context, finePrint: true));
     expect(find.text('Live preview'), findsNothing);
@@ -115,7 +115,7 @@ void main() {
   });
 
   testWidgets('an ingredient column beside the nutrition table stays apart', (tester) async {
-    ({String text, String? alignedNutrition})? result;
+    PantryLabelCapture? result;
     await open(tester, (context) async =>
         result = await PantryLabelScanner.capture(context: context, alignNutrition: true));
     const ingredients = LiveBox(0.05, 0.3, 0.45, 0.42);

@@ -68,7 +68,7 @@ void main() {
     expect(reader.text, '1 cup butter softened');
   });
 
-  test('joins two columns read on the same row, left to right', () {
+  test('keeps two columns apart: each item on its own line, left column first', () {
     final reader = LivePageReader();
     for (var frame = 0; frame < 3; frame++) {
       reader.add(LiveFrame([
@@ -77,7 +77,7 @@ void main() {
         line('1 egg', 0.3, left: 0.05, right: 0.3),
       ]));
     }
-    expect(reader.text, '1 cup butter 1 teaspoon vanilla\n1 egg');
+    expect(reader.text, '1 cup butter\n1 teaspoon vanilla\n1 egg');
   });
 
   test('ignores text seen in only one frame', () {

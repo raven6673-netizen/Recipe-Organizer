@@ -106,6 +106,10 @@ class PantryLabelDetails {
   final String? name, brand, size, claims;
 }
 
+/// What a label capture read. [votedNutrition] is the nutrition table
+/// worked out from a live scan by voting on values across frames.
+typedef PantryLabelCapture = ({String text, String? alignedNutrition, String? votedNutrition});
+
 class PantryLabelScanner {
   static Future<String?> Function()? testCapture;
 
@@ -142,7 +146,7 @@ class PantryLabelScanner {
   /// Reads a package panel. With a [context] on Android, a live camera keeps
   /// reading and votes on each line over many frames (glare and shake
   /// misread a single frame); fine print and gallery pictures use a photo.
-  static Future<({String text, String? alignedNutrition})?> capture({
+  static Future<PantryLabelCapture?> capture({
     BuildContext? context,
     bool alignNutrition = false,
     bool fromGallery = false,
@@ -171,13 +175,14 @@ class PantryLabelScanner {
                         PantryNutritionLine(line.text, line.box.left, line.box.top, line.box.bottom),
                 ])
               : null,
+          votedNutrition: alignNutrition && result.nutrition.isNotEmpty ? result.nutrition : null,
         );
       }
     }
     final override = testCapture;
     if (override != null) {
       final text = await override();
-      return text == null ? null : (text: text, alignedNutrition: null);
+      return text == null ? null : (text: text, alignedNutrition: null, votedNutrition: null);
     }
     final photo = await ImagePicker().pickImage(
       source: fromGallery ? ImageSource.gallery : ImageSource.camera,
@@ -193,9 +198,9 @@ class PantryLabelScanner {
       if (finePrint && PantryDateScan.candidates(result.text).isEmpty) {
         try {
           final alternate = await _retryDatePhoto(photo, recognizer);
-          return (text: alternate ?? result.text, alignedNutrition: null);
+          return (text: alternate ?? result.text, alignedNutrition: null, votedNutrition: null);
         } on Exception {
-          return (text: result.text, alignedNutrition: null);
+          return (text: result.text, alignedNutrition: null, votedNutrition: null);
         }
       }
       String? aligned;
@@ -208,7 +213,7 @@ class PantryLabelScanner {
                 line.boundingBox.top, line.boundingBox.bottom),
         ]);
       }
-      return (text: result.text, alignedNutrition: aligned);
+      return (text: result.text, alignedNutrition: aligned, votedNutrition: null);
     } finally {
       try {
         await recognizer.close();
@@ -350,10 +355,13 @@ class _PantryLabelReviewState extends State<PantryLabelReview> {
 
 class PantryPanelReview extends StatefulWidget {
   const PantryPanelReview({super.key, required this.panel, required this.recognized,
-    this.alignedNutrition});
+    this.alignedNutrition, this.votedNutrition});
   final PantryPackagePanel panel;
   final String recognized;
   final String? alignedNutrition;
+
+  /// From a live scan: used as it is, ahead of any single reading.
+  final String? votedNutrition;
 
   @override
   State<PantryPanelReview> createState() => _PantryPanelReviewState();
@@ -381,7 +389,8 @@ class _PantryPanelReviewState extends State<PantryPanelReview> {
     return {
       for (final field in _fields)
         field: TextEditingController(text: field == PantryLabelField.nutrition
-            ? PantryNutritionTable.preferAligned(draft[field] ?? '', widget.alignedNutrition)
+            ? (widget.votedNutrition?.isNotEmpty == true ? widget.votedNutrition
+                : PantryNutritionTable.preferAligned(draft[field] ?? '', widget.alignedNutrition))
             : draft[field]),
     };
   }

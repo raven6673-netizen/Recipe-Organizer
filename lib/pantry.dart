@@ -1144,7 +1144,7 @@ class _PantryEditorState extends State<_PantryEditor> {
         final reviewed = await showDialog<Map<PantryLabelField, String>>(
           context: context,
           builder: (context) => PantryPanelReview(panel: panel, recognized: text,
-            alignedNutrition: capture.alignedNutrition),
+            alignedNutrition: capture.alignedNutrition, votedNutrition: capture.votedNutrition),
         );
         if (!mounted || reviewed == null || reviewed.isEmpty) return;
         var keptAll = true;

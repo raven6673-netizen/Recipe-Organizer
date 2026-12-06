@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:camera/camera.dart' show ResolutionPreset;
 import 'package:flutter/material.dart';
 
+import 'live_nutrition_reader.dart';
 import 'live_text_camera.dart';
 import 'live_text_engine.dart';
 
@@ -18,8 +19,11 @@ enum LiveScanMode {
 /// What a live scan read. [lines] keep their place on the page so callers
 /// can rebuild tables, such as nutrition rows.
 class LiveScanResult {
-  const LiveScanResult({required this.text, this.lines = const [], this.photoPath, this.usePhotoInstead = false});
+  const LiveScanResult({required this.text, this.lines = const [], this.nutrition = '', this.photoPath, this.usePhotoInstead = false});
   final String text;
+
+  /// A Nutrition Facts table voted on across frames, or empty.
+  final String nutrition;
   final List<LiveResultLine> lines;
   final String? photoPath;
 
@@ -57,6 +61,7 @@ class LiveTextScanPage extends StatefulWidget {
 class _LiveTextScanPageState extends State<LiveTextScanPage> with WidgetsBindingObserver {
   LiveTextCamera? _camera;
   final _page = LivePageReader();
+  final _nutrition = LiveNutritionReader();
   final _steady = LiveSteadyWatch();
   bool _active = false, _finishing = false;
   String? _message;
@@ -98,6 +103,7 @@ class _LiveTextScanPageState extends State<LiveTextScanPage> with WidgetsBinding
   void _onFrame(LiveFrame frame) {
     if (!mounted || !_active || _finishing) return;
     _page.add(frame);
+    if (widget.mode == LiveScanMode.page) _nutrition.add(frame);
     if (widget.mode == LiveScanMode.steady && _steady.add(frame)) {
       unawaited(_finish());
       return;
@@ -129,7 +135,7 @@ class _LiveTextScanPageState extends State<LiveTextScanPage> with WidgetsBinding
       });
       return;
     }
-    Navigator.pop(context, LiveScanResult(text: _page.text, lines: _page.lines, photoPath: photo));
+    Navigator.pop(context, LiveScanResult(text: _page.text, lines: _page.lines, nutrition: _nutrition.text, photoPath: photo));
   }
 
   Future<void> _release({bool interrupted = false, bool failed = false}) async {
