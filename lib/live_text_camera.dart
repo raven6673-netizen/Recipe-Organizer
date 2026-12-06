@@ -28,10 +28,16 @@ abstract interface class LiveTextCamera {
 /// The stream-to-ML-Kit conversion follows the example app of
 /// flutter-ml/google_ml_kit_flutter (MIT).
 class AndroidLiveTextCamera implements LiveTextCamera {
-  AndroidLiveTextCamera({this.interval = const Duration(milliseconds: 150)});
+  AndroidLiveTextCamera({
+    this.interval = const Duration(milliseconds: 150),
+    this.resolution = ResolutionPreset.high,
+  });
 
   /// Shortest gap between reads.
   final Duration interval;
+
+  /// Higher for photos that are kept (recipe pages), lower for fast reads.
+  final ResolutionPreset resolution;
   CameraController? _controller;
   TextRecognizer? _recognizer;
   Future<void>? _startTask, _readTask, _closeTask;
@@ -59,7 +65,7 @@ class AndroidLiveTextCamera implements LiveTextCamera {
     // Camera2 supplies tightly packed NV21 with the pinned camera_android.
     final controller = CameraController(
       back.first,
-      ResolutionPreset.high,
+      resolution,
       enableAudio: false,
       imageFormatGroup: ImageFormatGroup.nv21,
     );
@@ -94,7 +100,8 @@ class AndroidLiveTextCamera implements LiveTextCamera {
       if (inputRotation == null || plane.bytes.length != frame.width * frame.height * 3 ~/ 2) {
         throw StateError('Unexpected NV21 buffer');
       }
-      final sharpness = LiveSharpness.ofLuma(plane.bytes, frame.width, frame.height, plane.bytesPerRow);
+      final sharpness = LiveSharpness.ofLuma(plane.bytes, frame.width, frame.height, plane.bytesPerRow,
+          step: math.max(4, frame.width ~/ 320));
       final result = await _recognizer!.processImage(InputImage.fromBytes(
         bytes: plane.bytes,
         metadata: InputImageMetadata(

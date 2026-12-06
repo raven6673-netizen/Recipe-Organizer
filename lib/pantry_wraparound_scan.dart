@@ -45,7 +45,7 @@ class _PantryWraparoundScanState extends State<PantryWraparoundScan> {
       _message = null;
     });
     try {
-      final result = await PantryLabelScanner.capture();
+      final result = await PantryLabelScanner.capture(context: context);
       if (!mounted || result == null) return;
       final text = result.text.trim();
       setState(() {

@@ -1127,6 +1127,7 @@ class _PantryEditorState extends State<_PantryEditor> {
         return;
       }
       final capture = await PantryLabelScanner.capture(
+        context: context,
         alignNutrition: panel == PantryPackagePanel.nutrition,
         fromGallery: fromGallery,
       );

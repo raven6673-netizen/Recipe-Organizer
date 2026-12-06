@@ -6,6 +6,8 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:image/image.dart' as image;
 import 'package:image_picker/image_picker.dart';
 
+import 'live_text_camera.dart';
+import 'live_text_scan_page.dart';
 import 'pantry_date_scan.dart';
 
 import 'pantry_nutrition.dart';
@@ -106,11 +108,47 @@ class PantryLabelDetails {
 class PantryLabelScanner {
   static Future<String?> Function()? testCapture;
 
+  /// Set in tests to drive the live scan without a camera.
+  static LiveTextCamera Function(LiveScanMode mode)? testLiveCamera;
+
+  static String? _alignedNutrition(Iterable<PantryNutritionLine> lines) {
+    final ordered = PantryNutritionTable.alignLines(lines);
+    return PantryPrintedLabel.suggest(PantryPackagePanel.nutrition, ordered)[PantryLabelField.nutrition];
+  }
+
+  /// Reads a package panel. With a [context] on Android, a live camera keeps
+  /// reading and votes on each line over many frames (glare and shake
+  /// misread a single frame); fine print and gallery pictures use a photo.
   static Future<({String text, String? alignedNutrition})?> capture({
+    BuildContext? context,
     bool alignNutrition = false,
     bool fromGallery = false,
     bool finePrint = false,
   }) async {
+    final live = testLiveCamera ?? (!kIsWeb && Platform.isAndroid ? LiveTextScanPage.androidCamera : null);
+    if (context != null && context.mounted && live != null && !fromGallery && !finePrint) {
+      final result = await Navigator.of(context).push<LiveScanResult>(MaterialPageRoute(
+        builder: (_) => LiveTextScanPage(
+          mode: LiveScanMode.page,
+          title: alignNutrition ? 'Read nutrition facts' : 'Read label',
+          hint: 'Hold the panel flat and fill the frame. Lines turn dark once they read the same '
+              'several times; then tap Use this text.',
+          createCamera: live,
+        ),
+      ));
+      if (result == null) return null;
+      if (!result.usePhotoInstead) {
+        return (
+          text: result.text,
+          alignedNutrition: alignNutrition
+              ? _alignedNutrition([
+                  for (final line in result.lines)
+                    PantryNutritionLine(line.text, line.box.left, line.box.top, line.box.bottom),
+                ])
+              : null,
+        );
+      }
+    }
     final override = testCapture;
     if (override != null) {
       final text = await override();
@@ -137,13 +175,12 @@ class PantryLabelScanner {
       }
       String? aligned;
       if (alignNutrition) {
-        final ordered = PantryNutritionTable.alignLines([
+        aligned = _alignedNutrition([
           for (final block in result.blocks)
             for (final line in block.lines)
               PantryNutritionLine(line.text, line.boundingBox.left,
                 line.boundingBox.top, line.boundingBox.bottom),
         ]);
-        aligned = PantryPrintedLabel.suggest(PantryPackagePanel.nutrition, ordered)[PantryLabelField.nutrition];
       }
       return (text: result.text, alignedNutrition: aligned);
     } finally {

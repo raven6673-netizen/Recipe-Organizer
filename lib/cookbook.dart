@@ -1,3 +1,4 @@
+import 'live_text_scan_page.dart';
 import 'recipe_lines.dart';
 import 'dart:io';
 import 'dart:math' as math;
@@ -701,7 +702,29 @@ class _RecipeEditorState extends State<RecipeEditor> {
     setState(() => acquiringScans = true);
     try {
       final List<XFile> selected;
-      if (capture) {
+      String? livePhoto;
+      if (capture && Platform.isAndroid) {
+        // Held over the page, the camera takes the photo itself once the
+        // picture is still and sharp: the handwriting and print readers
+        // both read one photo, and a blurred one is their main source of
+        // misreads.
+        final live = await Navigator.of(context).push<LiveScanResult>(MaterialPageRoute(
+          builder: (_) => const LiveTextScanPage(
+            mode: LiveScanMode.steady,
+            title: 'Photograph recipe page',
+            hint: 'Hold the phone over the whole page in good light. The photo is taken by itself '
+                'when the picture is steady and sharp.',
+          ),
+        ));
+        if (live == null || !mounted) return;
+        livePhoto = live.photoPath;
+        if (live.usePhotoInstead) {
+          final file = await camera.ImagePicker().pickImage(source: camera.ImageSource.camera);
+          selected = file == null ? [] : [file];
+        } else {
+          selected = livePhoto == null ? [] : [XFile(livePhoto)];
+        }
+      } else if (capture) {
         final file = await camera.ImagePicker().pickImage(source: camera.ImageSource.camera);
         selected = file == null ? [] : [file];
       } else {
@@ -718,6 +741,13 @@ class _RecipeEditorState extends State<RecipeEditor> {
         length += data.length;
         if (length > maxScanEncodedLength) throw const FormatException('Scan images too large');
         staged.add(data);
+      }
+      if (livePhoto != null) {
+        try {
+          await File(livePhoto).delete();
+        } on FileSystemException {
+          // A temporary camera file; the OS clears leftovers.
+        }
       }
       if (!mounted) return;
       setState(() {
