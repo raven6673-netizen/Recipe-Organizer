@@ -1,0 +1,364 @@
+import 'dart:math' as math;
+
+/// A box in a camera frame, as fractions of the upright frame (0 to 1).
+class LiveBox {
+  const LiveBox(this.left, this.top, this.right, this.bottom);
+  final double left, top, right, bottom;
+  double get centerX => (left + right) / 2;
+  double get centerY => (top + bottom) / 2;
+  double get height => bottom - top;
+  LiveBox shift(double dx, double dy) => LiveBox(left + dx, top + dy, right + dx, bottom + dy);
+  double verticalOverlap(LiveBox other) {
+    final overlap = math.min(bottom, other.bottom) - math.max(top, other.top);
+    final smaller = math.min(height, other.height);
+    return smaller <= 0 ? 0 : (overlap / smaller).clamp(0, 1).toDouble();
+  }
+  bool overlapsHorizontally(LiveBox other) => math.min(right, other.right) > math.max(left, other.left);
+}
+
+class LiveWord {
+  const LiveWord(this.text, this.box);
+  final String text;
+  final LiveBox box;
+}
+
+class LiveLine {
+  const LiveLine(this.text, this.box, [this.words = const []]);
+  final String text;
+  final LiveBox box;
+  final List<LiveWord> words;
+}
+
+/// One camera frame's text, with how sharp the frame was (higher is sharper).
+class LiveFrame {
+  const LiveFrame(this.lines, {this.sharpness = 1});
+  final List<LiveLine> lines;
+  final double sharpness;
+}
+
+/// Shared string tools.
+class LiveText {
+  const LiveText._();
+
+  static String key(String text) => text.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  /// Levenshtein distance, cut off early once it passes [limit].
+  static int distance(String a, String b, {int limit = 1 << 30}) {
+    if (a == b) return 0;
+    if (a.isEmpty) return b.length;
+    if (b.isEmpty) return a.length;
+    var previous = List<int>.generate(b.length + 1, (i) => i);
+    for (var i = 1; i <= a.length; i++) {
+      final current = List<int>.filled(b.length + 1, 0)..[0] = i;
+      var best = current[0];
+      for (var j = 1; j <= b.length; j++) {
+        final cost = a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1) ? 0 : 1;
+        current[j] = math.min(math.min(current[j - 1] + 1, previous[j] + 1), previous[j - 1] + cost);
+        if (current[j] < best) best = current[j];
+      }
+      if (best > limit) return best;
+      previous = current;
+    }
+    return previous[b.length];
+  }
+
+  /// 1 for the same text, 0 for nothing in common.
+  static double similarity(String a, String b) {
+    final x = key(a), y = key(b);
+    final longest = math.max(x.length, y.length);
+    if (longest == 0) return 1;
+    return 1 - distance(x, y) / longest;
+  }
+}
+
+/// A line of text seen in many frames, and what each frame read.
+class _Track {
+  _Track(this.box);
+  LiveBox box;
+  final readings = <String, double>{};
+  int seen = 0;
+
+  void add(LiveLine line, double weight) {
+    // Ease toward the new position so a shaky hand does not jump the track.
+    box = LiveBox(
+      box.left * 0.7 + line.box.left * 0.3, box.top * 0.7 + line.box.top * 0.3,
+      box.right * 0.7 + line.box.right * 0.3, box.bottom * 0.7 + line.box.bottom * 0.3,
+    );
+    readings.update(line.text.trim(), (sum) => sum + weight, ifAbsent: () => weight);
+    seen++;
+  }
+
+  /// Word-level vote across readings with the same number of words (ROVER
+  /// style); otherwise the reading closest to all the others, weighted.
+  String get consensus {
+    final entries = readings.entries.toList();
+    if (entries.length == 1) return entries.single.key;
+    final split = [for (final entry in entries) (words: entry.key.split(RegExp(r'\s+')), weight: entry.value)];
+    final counts = <int, double>{};
+    for (final reading in split) {
+      counts.update(reading.words.length, (sum) => sum + reading.weight, ifAbsent: () => reading.weight);
+    }
+    final length = counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+    final same = split.where((reading) => reading.words.length == length).toList();
+    if (same.length >= 2) {
+      return [
+        for (var i = 0; i < length; i++)
+          () {
+            final votes = <String, double>{};
+            for (final reading in same) {
+              votes.update(reading.words[i], (sum) => sum + reading.weight, ifAbsent: () => reading.weight);
+            }
+            return votes.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+          }(),
+      ].join(' ');
+    }
+    String? best;
+    var lowest = double.infinity;
+    for (final candidate in entries) {
+      var cost = 0.0;
+      for (final other in entries) {
+        cost += LiveText.distance(LiveText.key(candidate.key), LiveText.key(other.key)) * other.value;
+      }
+      if (cost < lowest) {
+        lowest = cost;
+        best = candidate.key;
+      }
+    }
+    return best!;
+  }
+
+  /// Share of the weight that agrees closely with the consensus.
+  double get agreement {
+    final total = readings.values.fold<double>(0, (sum, value) => sum + value);
+    final text = consensus;
+    final agreeing = readings.entries
+        .where((entry) => LiveText.similarity(entry.key, text) >= 0.8)
+        .fold<double>(0, (sum, entry) => sum + entry.value);
+    return total == 0 ? 0 : agreeing / total;
+  }
+}
+
+/// A line the scanner has settled on, with where it sits in the frame.
+typedef LiveResultLine = ({String text, LiveBox box, bool settled});
+
+/// Reads a flat page (recipe card, label panel) over many frames. Each line
+/// is followed across frames by position, allowing for the hand moving, and
+/// its text is voted on, so one blurry or glary frame cannot spoil it.
+class LivePageReader {
+  LivePageReader({this.settleAfter = 3});
+
+  /// Frames that must have read a line before it counts as settled.
+  final int settleAfter;
+  final _tracks = <_Track>[];
+  int frames = 0;
+
+  void add(LiveFrame frame) {
+    frames++;
+    final weight = frame.sharpness <= 0 ? 0.1 : frame.sharpness;
+    final lines = [for (final line in frame.lines) if (line.text.trim().isNotEmpty) line];
+    if (lines.isEmpty) return;
+    // How far the page moved: the median offset of lines read before.
+    final dx = <double>[], dy = <double>[];
+    for (final line in lines) {
+      final match = _best(line, (track) => true, minimum: 0.75);
+      if (match != null) {
+        dx.add(match.box.centerX - line.box.centerX);
+        dy.add(match.box.centerY - line.box.centerY);
+      }
+    }
+    final shiftX = _median(dx), shiftY = _median(dy);
+    final used = <_Track>{};
+    for (final original in lines) {
+      final line = LiveLine(original.text, original.box.shift(shiftX, shiftY), original.words);
+      final track = _best(line, (track) =>
+          !used.contains(track) &&
+          track.box.verticalOverlap(line.box) >= 0.5 &&
+          track.box.overlapsHorizontally(line.box), minimum: 0.4);
+      final target = track ?? (_Track(line.box)..box = line.box);
+      if (track == null) _tracks.add(target);
+      target.add(line, weight);
+      used.add(target);
+    }
+  }
+
+  _Track? _best(LiveLine line, bool Function(_Track) allowed, {required double minimum}) {
+    _Track? best;
+    var score = minimum;
+    for (final track in _tracks) {
+      if (!allowed(track)) continue;
+      final similarity = LiveText.similarity(track.consensus, line.text);
+      if (similarity >= score) {
+        score = similarity;
+        best = track;
+      }
+    }
+    return best;
+  }
+
+  static double _median(List<double> values) {
+    if (values.isEmpty) return 0;
+    final sorted = [...values]..sort();
+    return sorted[sorted.length ~/ 2];
+  }
+
+  /// Lines read in at least two frames, top to bottom.
+  List<LiveResultLine> get lines {
+    final kept = [
+      for (final track in _tracks)
+        if (track.seen >= math.min(2, settleAfter))
+          (text: track.consensus, box: track.box, settled: track.seen >= settleAfter && track.agreement >= 0.5),
+    ]..sort((a, b) => a.box.centerY.compareTo(b.box.centerY));
+    return kept;
+  }
+
+  int get settled => lines.where((line) => line.settled).length;
+
+  /// The page as text, joining lines that sit side by side into one row.
+  String get text {
+    final rows = <List<LiveResultLine>>[];
+    for (final line in lines) {
+      final row = rows.where((row) => row.first.box.verticalOverlap(line.box) >= 0.5).firstOrNull;
+      if (row == null) {
+        rows.add([line]);
+      } else {
+        row.add(line);
+      }
+    }
+    return [
+      for (final row in rows) (row..sort((a, b) => a.box.left.compareTo(b.box.left))).map((line) => line.text).join(' '),
+    ].join('\n');
+  }
+}
+
+/// A row of words being stitched together while a can or jar turns.
+class _Row {
+  _Row(this.centerY);
+  double centerY;
+  final words = <Map<String, double>>[];
+  List<String> get text => [for (final votes in words) votes.entries.reduce((a, b) => b.value > a.value ? b : a).key];
+}
+
+/// Reads a curved label while the item turns in front of the camera. Only
+/// words in the flat middle strip of each frame are used (the edges of a can
+/// are squeezed and misread), and each row is stitched where the new words
+/// overlap what was already read, voting on overlapping words.
+class LiveWrapReader {
+  LiveWrapReader({this.band = 0.22, this.rowTolerance = 0.035});
+
+  /// Half the width of the middle strip, as a fraction of the frame.
+  final double band;
+  final double rowTolerance;
+  final _rows = <_Row>[];
+  int frames = 0, stitched = 0;
+
+  static bool _same(String a, String b) =>
+      LiveText.similarity(a, b) >= (math.max(a.length, b.length) <= 3 ? 1 : 0.75);
+
+  void add(LiveFrame frame) {
+    frames++;
+    final weight = frame.sharpness <= 0 ? 0.1 : frame.sharpness;
+    for (final line in frame.lines) {
+      final words = [
+        for (final word in line.words)
+          if ((word.box.centerX - 0.5).abs() <= band && word.text.trim().isNotEmpty) word,
+      ]..sort((a, b) => a.box.left.compareTo(b.box.left));
+      if (words.isEmpty) continue;
+      final y = words.map((word) => word.box.centerY).reduce((a, b) => a + b) / words.length;
+      final row = _rows.where((row) => (row.centerY - y).abs() <= rowTolerance).firstOrNull ?? (_Row(y)..centerY = y);
+      if (!_rows.contains(row)) _rows.add(row);
+      row.centerY = row.centerY * 0.8 + y * 0.2;
+      _merge(row, [for (final word in words) word.text.trim()], weight);
+    }
+  }
+
+  void _merge(_Row row, List<String> fragment, double weight) {
+    if (row.words.isEmpty) {
+      row.words.addAll([for (final word in fragment) {word: weight}]);
+      return;
+    }
+    final current = row.text;
+    // The longest run where the row's end matches the fragment's start
+    // (turning one way) or the fragment's end matches the row's start.
+    int overlap(List<String> left, List<String> right) {
+      for (var k = math.min(left.length, right.length); k >= 1; k--) {
+        var match = true;
+        for (var i = 0; i < k; i++) {
+          if (!_same(left[left.length - k + i], right[i])) {
+            match = false;
+            break;
+          }
+        }
+        if (match && (k >= 2 || right.length == 1 || left.length == 1)) return k;
+      }
+      return 0;
+    }
+    // Already inside the row: vote on those words.
+    for (var start = 0; start + fragment.length <= current.length; start++) {
+      if (Iterable<int>.generate(fragment.length).every((i) => _same(current[start + i], fragment[i]))) {
+        for (var i = 0; i < fragment.length; i++) {
+          row.words[start + i].update(fragment[i], (sum) => sum + weight, ifAbsent: () => weight);
+        }
+        return;
+      }
+    }
+    final forward = overlap(current, fragment);
+    final backward = overlap(fragment, current);
+    if (forward >= backward && forward > 0) {
+      for (var i = 0; i < forward; i++) {
+        row.words[current.length - forward + i].update(fragment[i], (sum) => sum + weight, ifAbsent: () => weight);
+      }
+      row.words.addAll([for (final word in fragment.skip(forward)) {word: weight}]);
+      stitched++;
+    } else if (backward > 0) {
+      for (var i = 0; i < backward; i++) {
+        row.words[i].update(fragment[fragment.length - backward + i], (sum) => sum + weight, ifAbsent: () => weight);
+      }
+      row.words.insertAll(0, [for (final word in fragment.take(fragment.length - backward)) {word: weight}]);
+      stitched++;
+    }
+    // No overlap: the item turned too far between frames; skip this piece.
+  }
+
+  /// Rows top to bottom.
+  String get text {
+    final rows = [..._rows]..sort((a, b) => a.centerY.compareTo(b.centerY));
+    return [for (final row in rows) if (row.words.isNotEmpty) row.text.join(' ')].join('\n');
+  }
+
+  int get words => _rows.fold(0, (sum, row) => sum + row.words.length);
+}
+
+/// Watches frames for a steady, sharp moment to take a full photo, for the
+/// handwriting reader, which reads one still picture slowly.
+class LiveSteadyWatch {
+  LiveSteadyWatch({this.steadyFrames = 3, this.maxMove = 0.012});
+  final int steadyFrames;
+  final double maxMove;
+  LiveFrame? _last;
+  int _steady = 0;
+  double _sharpest = 0;
+
+  /// True once the last few frames held still and were close to the
+  /// sharpest seen so far.
+  bool add(LiveFrame frame) {
+    _sharpest = math.max(_sharpest, frame.sharpness);
+    final previous = _last;
+    _last = frame;
+    if (previous == null || frame.lines.isEmpty) {
+      _steady = 0;
+      return false;
+    }
+    final moves = <double>[];
+    for (final line in frame.lines) {
+      final match = previous.lines.where((other) => LiveText.similarity(other.text, line.text) >= 0.6).firstOrNull;
+      if (match != null) {
+        moves.add(math.max((match.box.centerX - line.box.centerX).abs(), (match.box.centerY - line.box.centerY).abs()));
+      }
+    }
+    moves.sort();
+    final still = moves.isNotEmpty && moves[moves.length ~/ 2] <= maxMove;
+    final sharp = frame.sharpness >= _sharpest * 0.8;
+    _steady = still && sharp ? _steady + 1 : 0;
+    return _steady >= steadyFrames;
+  }
+}
