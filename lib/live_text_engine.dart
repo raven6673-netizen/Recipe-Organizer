@@ -45,6 +45,38 @@ class LiveFrame {
   const LiveFrame(this.lines, {this.sharpness = 1});
   final List<LiveLine> lines;
   final double sharpness;
+
+  /// A compact form, so scans recorded on a phone can be replayed in tests.
+  Map<String, Object?> toJson() {
+    List<double> box(LiveBox b) => [for (final v in [b.left, b.top, b.right, b.bottom]) (v * 10000).round() / 10000];
+    return {
+      's': (sharpness * 1000).round() / 1000,
+      'l': [
+        for (final line in lines)
+          {
+            't': line.text,
+            'b': box(line.box),
+            if (line.block case final block?) 'k': box(block),
+            'w': [for (final word in line.words) [word.text, ...box(word.box)]],
+          },
+      ],
+    };
+  }
+
+  factory LiveFrame.fromJson(Map<String, Object?> json) {
+    LiveBox box(Object? value) {
+      final v = [for (final n in value! as List) (n as num).toDouble()];
+      return LiveBox(v[0], v[1], v[2], v[3]);
+    }
+    return LiveFrame([
+      for (final line in json['l']! as List)
+        if (line case final Map<String, Object?> line)
+          LiveLine(line['t']! as String, box(line['b']), [
+            for (final word in line['w']! as List)
+              if (word case [final String text, ...final rest]) LiveWord(text, box(rest)),
+          ], line['k'] == null ? null : box(line['k'])),
+    ], sharpness: (json['s']! as num).toDouble());
+  }
 }
 
 /// Shared string tools.

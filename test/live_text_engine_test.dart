@@ -171,4 +171,15 @@ void main() {
     }
     expect(texts, hasLength(1), reason: 'one line per spot');
   });
+
+  test('frames survive a round trip through the recording format', () {
+    const frame = LiveFrame([
+      LiveLine('Total Fat 3g', LiveBox(0.1, 0.2, 0.4, 0.23), [LiveWord('Total', LiveBox(0.1, 0.2, 0.2, 0.23))], LiveBox(0.1, 0.2, 0.5, 0.6)),
+    ], sharpness: 0.75);
+    final back = LiveFrame.fromJson(frame.toJson());
+    expect(back.sharpness, 0.75);
+    expect(back.lines.single.text, 'Total Fat 3g');
+    expect(back.lines.single.block?.bottom, 0.6);
+    expect(back.lines.single.words.single.box.right, 0.2);
+  });
 }

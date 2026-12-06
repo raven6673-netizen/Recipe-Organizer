@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -116,9 +119,28 @@ class AndroidLiveTextCamera implements LiveTextCamera {
       final sideways = degrees == 90 || degrees == 270;
       final width = (sideways ? frame.height : frame.width).toDouble();
       final height = (sideways ? frame.width : frame.height).toDouble();
-      if (!_closed && _reading) onFrame(liveFrameOf(result, width, height, sharpness: sharpness));
+      if (!_closed && _reading) {
+        final live = liveFrameOf(result, width, height, sharpness: sharpness);
+        _record(live);
+        onFrame(live);
+      }
     } catch (_) {
       if (!_closed && ++_errors == 3) onCameraError();
+    }
+  }
+
+  IOSink? _recording;
+
+  /// Debug builds keep every read in the app's cache folder, so a real
+  /// scan can be pulled off the phone and replayed in tests.
+  void _record(LiveFrame frame) {
+    if (!kDebugMode) return;
+    try {
+      _recording ??= File('${Directory.systemTemp.path}/live-scan-${DateTime.now().millisecondsSinceEpoch}.jsonl')
+          .openWrite();
+      _recording!.writeln(jsonEncode(frame.toJson()));
+    } catch (_) {
+      // Recording is a debugging aid only.
     }
   }
 
@@ -141,6 +163,11 @@ class AndroidLiveTextCamera implements LiveTextCamera {
 
   Future<void> _close() async {
     _closed = true;
+    try {
+      await _recording?.close();
+    } catch (_) {
+      // Recording is a debugging aid only.
+    }
     try {
       await _startTask;
     } catch (_) {
