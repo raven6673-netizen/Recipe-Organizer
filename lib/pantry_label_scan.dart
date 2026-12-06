@@ -7,6 +7,7 @@ import 'package:image/image.dart' as image;
 import 'package:image_picker/image_picker.dart';
 
 import 'live_text_camera.dart';
+import 'live_text_engine.dart';
 import 'live_text_scan_page.dart';
 import 'pantry_date_scan.dart';
 
@@ -111,9 +112,31 @@ class PantryLabelScanner {
   /// Set in tests to drive the live scan without a camera.
   static LiveTextCamera Function(LiveScanMode mode)? testLiveCamera;
 
+  static final _nutrient = RegExp(
+    r'\d\s*(?:g|mg|mcg|kcal|%)(?![a-z])|\b(?:calories|total fat|saturated|trans|sodium|cholesterol|'
+    r'carbohydrate|fiber|sugars?|protein|serving|daily value|vitamin|calcium|iron|potassium|nutrition)\b',
+    caseSensitive: false,
+  );
+
+  /// Whether a paragraph belongs to a nutrition table rather than an
+  /// ingredient list printed beside it ("Soy Protein, Whey" reads like a
+  /// nutrient but comes in comma lists).
+  static bool nutritionBlock(List<String> lines) {
+    if (lines.isEmpty || lines.first.trimLeft().toLowerCase().startsWith('ingredients')) return false;
+    final looks = lines.where((line) => ','.allMatches(line).length < 2 && _nutrient.hasMatch(line)).length;
+    return looks * 2 >= lines.length;
+  }
+
   static String? _alignedNutrition(Iterable<PantryNutritionLine> lines) {
     final ordered = PantryNutritionTable.alignLines(lines);
-    return PantryPrintedLabel.suggest(PantryPackagePanel.nutrition, ordered)[PantryLabelField.nutrition];
+    if (ordered.trim().isEmpty) return null;
+    // The table's own paragraphs were picked out, so a heading that was
+    // misread or printed apart from them is not needed to find it.
+    final headed = RegExp(r'^nutrition facts\b', caseSensitive: false, multiLine: true).hasMatch(ordered);
+    final value = PantryPrintedLabel.suggest(
+      PantryPackagePanel.nutrition, headed ? ordered : 'Nutrition Facts\n$ordered',
+    )[PantryLabelField.nutrition];
+    return headed ? value : value?.replaceFirst(RegExp(r'^Nutrition Facts\n?'), '');
   }
 
   /// Reads a package panel. With a [context] on Android, a live camera keeps
@@ -142,8 +165,10 @@ class PantryLabelScanner {
           text: result.text,
           alignedNutrition: alignNutrition
               ? _alignedNutrition([
-                  for (final line in result.lines)
-                    PantryNutritionLine(line.text, line.box.left, line.box.top, line.box.bottom),
+                  for (final block in LivePageReader.blocksOf(result.lines))
+                    if (nutritionBlock([for (final line in block) line.text]))
+                      for (final line in block)
+                        PantryNutritionLine(line.text, line.box.left, line.box.top, line.box.bottom),
                 ])
               : null,
         );
@@ -177,7 +202,8 @@ class PantryLabelScanner {
       if (alignNutrition) {
         aligned = _alignedNutrition([
           for (final block in result.blocks)
-            for (final line in block.lines)
+            if (nutritionBlock([for (final line in block.lines) line.text]))
+              for (final line in block.lines)
               PantryNutritionLine(line.text, line.boundingBox.left,
                 line.boundingBox.top, line.boundingBox.bottom),
         ]);

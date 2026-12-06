@@ -173,7 +173,7 @@ LiveFrame liveFrameOf(RecognizedText result, double width, double height, {doubl
       for (final line in block.lines)
         LiveLine(line.text, box(line.boundingBox), [
           for (final element in line.elements) LiveWord(element.text, box(element.boundingBox)),
-        ]),
+        ], box(block.boundingBox)),
   ], sharpness: sharpness);
 }
 

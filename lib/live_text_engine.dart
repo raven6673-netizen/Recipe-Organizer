@@ -30,10 +30,14 @@ class LiveWord {
 }
 
 class LiveLine {
-  const LiveLine(this.text, this.box, [this.words = const []]);
+  const LiveLine(this.text, this.box, [this.words = const [], this.block]);
   final String text;
   final LiveBox box;
   final List<LiveWord> words;
+
+  /// The paragraph the recognizer put this line in, if it said. Keeps
+  /// columns (an ingredient list beside a nutrition table) apart.
+  final LiveBox? block;
 }
 
 /// One camera frame's text, with how sharp the frame was (higher is sharper).
@@ -82,6 +86,7 @@ class LiveText {
 class _Track {
   _Track(this.box);
   LiveBox box;
+  LiveBox? block;
   final readings = <String, double>{};
   int seen = 0;
   double get weight => readings.values.fold(0, (sum, value) => sum + value);
@@ -92,6 +97,12 @@ class _Track {
     box = LiveBox(
       box.left * 0.7 + line.box.left * 0.3, box.top * 0.7 + line.box.top * 0.3,
       box.right * 0.7 + line.box.right * 0.3, box.bottom * 0.7 + line.box.bottom * 0.3,
+    );
+    final next = line.block;
+    final last = block;
+    block = next == null || last == null ? next ?? last : LiveBox(
+      last.left * 0.7 + next.left * 0.3, last.top * 0.7 + next.top * 0.3,
+      last.right * 0.7 + next.right * 0.3, last.bottom * 0.7 + next.bottom * 0.3,
     );
     readings.update(line.text.trim(), (sum) => sum + weight, ifAbsent: () => weight);
     if (readings.length > 12) {
@@ -156,7 +167,7 @@ class _Track {
 }
 
 /// A line the scanner has settled on, with where it sits in the frame.
-typedef LiveResultLine = ({String text, LiveBox box, bool settled});
+typedef LiveResultLine = ({String text, LiveBox box, bool settled, LiveBox? block});
 
 /// Reads a flat page (recipe card, label panel) over many frames. Each line
 /// is followed across frames by position, allowing for the hand moving, and
@@ -186,14 +197,18 @@ class LivePageReader {
     final shiftX = _median(dx), shiftY = _median(dy);
     final used = <_Track>{};
     for (final original in lines) {
-      final line = LiveLine(original.text, original.box.shift(shiftX, shiftY), original.words);
+      final line = LiveLine(original.text, original.box.shift(shiftX, shiftY), original.words,
+          original.block?.shift(shiftX, shiftY));
       final track = _best(line, (track) =>
           !used.contains(track) &&
           track.box.verticalOverlap(line.box) >= 0.5 &&
           track.box.overlapsHorizontally(line.box), minimum: 0.6);
       final target = track ?? (_Track(line.box)..box = line.box);
       if (track == null) _tracks.add(target);
-      target.add(line, weight);
+      // Print near the edges of the picture is squeezed on a curved
+      // package and often out of focus: it counts for less.
+      final edge = math.min(1.0, (original.box.centerX - 0.5).abs() * 2);
+      target.add(line, weight * (1 - 0.5 * edge));
       used.add(target);
     }
   }
@@ -232,16 +247,49 @@ class LivePageReader {
     }
     return [
       for (final track in kept)
-        (text: track.consensus, box: track.box, settled: track.seen >= settleAfter && track.agreement >= 0.5),
+        (
+          text: track.consensus,
+          box: track.box,
+          settled: track.seen >= settleAfter && track.agreement >= 0.5,
+          block: track.block,
+        ),
     ]..sort((a, b) => a.box.centerY.compareTo(b.box.centerY));
   }
 
   int get settled => lines.where((line) => line.settled).length;
 
-  /// The page as text, joining lines that sit side by side into one row.
-  String get text {
-    final rows = <List<LiveResultLine>>[];
+  /// The page as text: paragraph by paragraph, as the recognizer grouped
+  /// them, joining lines that sit side by side within a paragraph.
+  String get text => [for (final block in blocksOf(lines)) rowsOf(block).join('\n')].join('\n');
+
+  /// Lines grouped into paragraphs, top to bottom. Lines whose paragraphs
+  /// overlap are one paragraph; lines with no paragraph form one together.
+  static List<List<LiveResultLine>> blocksOf(List<LiveResultLine> lines) {
+    final groups = <({LiveBox? area, List<LiveResultLine> lines})>[];
     for (final line in lines) {
+      final area = line.block;
+      final index = groups.indexWhere((group) => area == null
+          ? group.area == null
+          : group.area != null && group.area!.verticalOverlap(area) > 0 && group.area!.sharesWidth(area) >= 0.5);
+      if (index < 0) {
+        groups.add((area: area, lines: [line]));
+      } else {
+        final group = groups[index];
+        final joined = group.area == null || area == null ? null : LiveBox(
+          math.min(group.area!.left, area.left), math.min(group.area!.top, area.top),
+          math.max(group.area!.right, area.right), math.max(group.area!.bottom, area.bottom),
+        );
+        groups[index] = (area: joined, lines: [...group.lines, line]);
+      }
+    }
+    double top(List<LiveResultLine> block) => block.map((line) => line.box.top).reduce(math.min);
+    return [for (final group in groups) group.lines]..sort((a, b) => top(a).compareTo(top(b)));
+  }
+
+  /// Lines joined into rows where they sit side by side, top to bottom.
+  static List<String> rowsOf(List<LiveResultLine> lines) {
+    final rows = <List<LiveResultLine>>[];
+    for (final line in [...lines]..sort((a, b) => a.box.centerY.compareTo(b.box.centerY))) {
       final row = rows.where((row) => row.first.box.verticalOverlap(line.box) >= 0.5).firstOrNull;
       if (row == null) {
         rows.add([line]);
@@ -251,7 +299,7 @@ class LivePageReader {
     }
     return [
       for (final row in rows) (row..sort((a, b) => a.box.left.compareTo(b.box.left))).map((line) => line.text).join(' '),
-    ].join('\n');
+    ];
   }
 }
 

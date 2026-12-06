@@ -113,4 +113,41 @@ void main() {
     expect(result!.photoPath, '/tmp/steady.jpg');
     expect(camera.closes, 1);
   });
+
+  testWidgets('an ingredient column beside the nutrition table stays apart', (tester) async {
+    ({String text, String? alignedNutrition})? result;
+    await open(tester, (context) async =>
+        result = await PantryLabelScanner.capture(context: context, alignNutrition: true));
+    const ingredients = LiveBox(0.05, 0.3, 0.45, 0.42);
+    const names = LiveBox(0.55, 0.3, 0.75, 0.42);
+    const values = LiveBox(0.8, 0.3, 0.95, 0.42);
+    LiveLine at(String text, LiveBox block, double top) =>
+        LiveLine(text, LiveBox(block.left, top, block.right, top + 0.03), const [], block);
+    for (var i = 0; i < 3; i++) {
+      camera.emit!(LiveFrame([
+        at('INGREDIENTS: Chicken Stock, Enriched', ingredients, 0.30),
+        at('Egg Noodles, Cream, Potassium', ingredients, 0.34),
+        at('Chloride, Soy Protein Isolate.', ingredients, 0.38),
+        at('Calories', names, 0.30),
+        at('Total Fat 3g', names, 0.34),
+        at('Sodium 690mg', names, 0.38),
+        at('110', values, 0.30),
+        at('4%', values, 0.34),
+        at('30%', values, 0.38),
+      ]));
+    }
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('use-live-text')));
+    await tester.pumpAndSettle();
+    expect(result!.text, contains('INGREDIENTS: Chicken Stock, Enriched\nEgg Noodles, Cream, Potassium\nChloride, Soy Protein Isolate.'));
+    expect(result!.alignedNutrition, contains('Total Fat 3g 4%'));
+    expect(result!.alignedNutrition, contains('Sodium 690mg 30%'));
+    expect(result!.alignedNutrition, isNot(contains('Potassium')));
+  });
+
+  test('ingredient lists are not taken for nutrition tables', () {
+    expect(PantryLabelScanner.nutritionBlock(['Calories 110', 'Total Fat 3g 4%']), isTrue);
+    expect(PantryLabelScanner.nutritionBlock(['Isolate, Whey Powder, Parsley,', 'Sodium Phosphate, Garlic Powder,']), isFalse);
+    expect(PantryLabelScanner.nutritionBlock(['INGREDIENTS: Soy Protein']), isFalse);
+  });
 }
