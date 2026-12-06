@@ -14,6 +14,13 @@ class LiveBox {
     return smaller <= 0 ? 0 : (overlap / smaller).clamp(0, 1).toDouble();
   }
   bool overlapsHorizontally(LiveBox other) => math.min(right, other.right) > math.max(left, other.left);
+
+  /// Shared width as a share of the narrower box.
+  double sharesWidth(LiveBox other) {
+    final shared = math.min(right, other.right) - math.max(left, other.left);
+    final narrower = math.min(right - left, other.right - other.left);
+    return shared <= 0 || narrower <= 0 ? 0 : shared / narrower;
+  }
 }
 
 class LiveWord {
@@ -77,6 +84,8 @@ class _Track {
   LiveBox box;
   final readings = <String, double>{};
   int seen = 0;
+  double get weight => readings.values.fold(0, (sum, value) => sum + value);
+  String? _consensus;
 
   void add(LiveLine line, double weight) {
     // Ease toward the new position so a shaky hand does not jump the track.
@@ -85,34 +94,26 @@ class _Track {
       box.right * 0.7 + line.box.right * 0.3, box.bottom * 0.7 + line.box.bottom * 0.3,
     );
     readings.update(line.text.trim(), (sum) => sum + weight, ifAbsent: () => weight);
+    if (readings.length > 12) {
+      // Keep the cost bounded: drop the weakest one-off misread.
+      readings.remove(readings.entries.reduce((a, b) => b.value < a.value ? b : a).key);
+    }
     seen++;
+    _consensus = null;
   }
 
-  /// Word-level vote across readings with the same number of words (ROVER
-  /// style); otherwise the reading closest to all the others, weighted.
-  String get consensus {
+  /// The reading closest to all the others (weighted medoid), then a
+  /// word-by-word vote among readings of that same text (ROVER style).
+  ///
+  /// Only readings close to the medoid vote: the recognizer splits dense
+  /// print into lines differently from frame to frame, and voting word by
+  /// word across different splits mixed neighbouring sentences.
+  String get consensus => _consensus ??= _vote();
+
+  String _vote() {
     final entries = readings.entries.toList();
     if (entries.length == 1) return entries.single.key;
-    final split = [for (final entry in entries) (words: entry.key.split(RegExp(r'\s+')), weight: entry.value)];
-    final counts = <int, double>{};
-    for (final reading in split) {
-      counts.update(reading.words.length, (sum) => sum + reading.weight, ifAbsent: () => reading.weight);
-    }
-    final length = counts.entries.reduce((a, b) => b.value > a.value ? b : a).key;
-    final same = split.where((reading) => reading.words.length == length).toList();
-    if (same.length >= 2) {
-      return [
-        for (var i = 0; i < length; i++)
-          () {
-            final votes = <String, double>{};
-            for (final reading in same) {
-              votes.update(reading.words[i], (sum) => sum + reading.weight, ifAbsent: () => reading.weight);
-            }
-            return votes.entries.reduce((a, b) => b.value > a.value ? b : a).key;
-          }(),
-      ].join(' ');
-    }
-    String? best;
+    var medoid = entries.first.key;
     var lowest = double.infinity;
     for (final candidate in entries) {
       var cost = 0.0;
@@ -121,10 +122,26 @@ class _Track {
       }
       if (cost < lowest) {
         lowest = cost;
-        best = candidate.key;
+        medoid = candidate.key;
       }
     }
-    return best!;
+    final length = medoid.split(RegExp(r'\s+')).length;
+    final same = [
+      for (final entry in entries)
+        if (LiveText.similarity(entry.key, medoid) >= 0.75)
+          (words: entry.key.split(RegExp(r'\s+')), weight: entry.value),
+    ]..removeWhere((reading) => reading.words.length != length);
+    if (same.length < 2) return medoid;
+    return [
+      for (var i = 0; i < length; i++)
+        () {
+          final votes = <String, double>{};
+          for (final reading in same) {
+            votes.update(reading.words[i], (sum) => sum + reading.weight, ifAbsent: () => reading.weight);
+          }
+          return votes.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+        }(),
+    ].join(' ');
   }
 
   /// Share of the weight that agrees closely with the consensus.
@@ -173,7 +190,7 @@ class LivePageReader {
       final track = _best(line, (track) =>
           !used.contains(track) &&
           track.box.verticalOverlap(line.box) >= 0.5 &&
-          track.box.overlapsHorizontally(line.box), minimum: 0.4);
+          track.box.overlapsHorizontally(line.box), minimum: 0.6);
       final target = track ?? (_Track(line.box)..box = line.box);
       if (track == null) _tracks.add(target);
       target.add(line, weight);
@@ -203,12 +220,20 @@ class LivePageReader {
 
   /// Lines read in at least two frames, top to bottom.
   List<LiveResultLine> get lines {
-    final kept = [
-      for (final track in _tracks)
-        if (track.seen >= math.min(2, settleAfter))
-          (text: track.consensus, box: track.box, settled: track.seen >= settleAfter && track.agreement >= 0.5),
+    // Where two tracks cover the same spot (the same print split two ways),
+    // keep the one read more.
+    final tracks = [for (final track in _tracks) if (track.seen >= math.min(2, settleAfter)) track]
+      ..sort((a, b) => b.weight.compareTo(a.weight));
+    final kept = <_Track>[];
+    for (final track in tracks) {
+      if (!kept.any((other) => other.box.verticalOverlap(track.box) >= 0.5 && other.box.sharesWidth(track.box) >= 0.5)) {
+        kept.add(track);
+      }
+    }
+    return [
+      for (final track in kept)
+        (text: track.consensus, box: track.box, settled: track.seen >= settleAfter && track.agreement >= 0.5),
     ]..sort((a, b) => a.box.centerY.compareTo(b.box.centerY));
-    return kept;
   }
 
   int get settled => lines.where((line) => line.settled).length;

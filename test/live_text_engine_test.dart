@@ -152,4 +152,23 @@ void main() {
     expect(watch.add(at(0.151, 5)), isFalse);
     expect(watch.add(at(0.152, 5)), isTrue);
   });
+
+  test('dense print split differently between frames never mixes sentences', () {
+    // Seen on a Nutrition Facts footnote: the same spot read as two
+    // different line splits with the same word count.
+    const first = 'a serving of food contributes to a daily';
+    const typo = 'a serving of fond contributes to a daily';
+    const other = 'of food contributes to a daily diet 2000';
+    const box = LiveBox(0.1, 0.5, 0.9, 0.53);
+    final reader = LivePageReader();
+    for (final (text, sharpness) in [(first, 0.55), (other, 0.6), (typo, 0.5), (first, 0.55), (other, 0.6), (typo, 0.5)]) {
+      reader.add(LiveFrame([LiveLine(text, box)], sharpness: sharpness));
+    }
+    final texts = reader.lines.map((line) => line.text).toList();
+    expect(texts, contains(first));
+    for (final text in texts) {
+      expect([first, other], contains(text), reason: 'never a mix of the two splits');
+    }
+    expect(texts, hasLength(1), reason: 'one line per spot');
+  });
 }
