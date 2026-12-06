@@ -35,6 +35,8 @@ void main() {
     // Never the per-can column.
     expect(text, isNot(contains('1460mg')));
     expect(text, isNot(contains('31g')));
+    // Iron's 0.4mg is never given to Calcium: labels print it in whole mg.
+    expect(text, isNot(contains('Calcium 0.4mg')));
   });
 
   test('a second scan of the same can agrees, with no impossible amounts', () {

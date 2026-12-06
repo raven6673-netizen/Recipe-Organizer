@@ -117,6 +117,8 @@ class LiveNutritionReader {
     'iron': (18.0, 'mg'), 'potassium': (4700.0, 'mg'),
   };
 
+  static const _wholeMilligrams = {'cholesterol', 'sodium', 'calcium', 'potassium'};
+
   static const _grams = {'total fat', 'saturated fat', 'trans fat', 'total carbohydrate', 'dietary fiber',
     'total sugars', 'added sugars', 'protein'};
 
@@ -130,6 +132,9 @@ class LiveNutritionReader {
     final lower = unit.toLowerCase();
     final expected = _grams.contains(name) ? 'g' : (name == 'vitamin d' ? 'mcg' : 'mg');
     if (lower != expected && !(name == 'vitamin d' && lower == 'mg')) return false;
+    // US labels print these in whole milligrams: "Calcium 0.4mg" is the
+    // Iron row's amount read beside the wrong name.
+    if (_wholeMilligrams.contains(name) && value != value.roundToDouble()) return false;
     return switch (lower) {
       'g' => value <= 100,
       'mg' => value <= 5000,
