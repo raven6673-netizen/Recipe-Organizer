@@ -1029,6 +1029,14 @@ class _PantryEditorState extends State<_PantryEditor> {
     super.dispose();
   }
 
+  /// The + and − buttons: one package at a time, never below zero.
+  void _stepQuantity(int by) {
+    final next = ((_parseAmount() ?? 0) + by).clamp(0, 1000000000).toDouble();
+    final text = next == next.roundToDouble() ? next.toInt().toString()
+        : next.toStringAsFixed(2).replaceFirst(RegExp(r'0+$'), '');
+    setState(() => _quantity.text = text);
+  }
+
   double? _parseAmount() {
     final text = _quantity.text.trim();
     if (!RegExp(r'^(?:\d+(?:\.\d+)?|\.\d+)$').hasMatch(text)) return null;
@@ -1406,9 +1414,28 @@ class _PantryEditorState extends State<_PantryEditor> {
           onChanged: _suggestCategory,
           decoration: const InputDecoration(labelText: 'Item name'),
           validator: (value) => value == null || value.trim().isEmpty ? 'Enter an item name' : null),
-        TextFormField(controller: _quantity, enabled: !_saving, keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(labelText: 'Quantity'),
-          validator: (_) => _parseAmount() == null ? 'Enter a nonnegative number' : null),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(padding: const EdgeInsets.only(top: 8), child: IconButton.outlined(
+            key: const ValueKey('quantity-minus'),
+            tooltip: 'One fewer',
+            icon: const Icon(Icons.remove),
+            onPressed: _saving || (_parseAmount() ?? 0) <= 0 ? null : () => _stepQuantity(-1),
+          )),
+          const SizedBox(width: 8),
+          Expanded(child: TextFormField(controller: _quantity, enabled: !_saving,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            textAlign: TextAlign.center,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(labelText: 'Quantity'),
+            validator: (_) => _parseAmount() == null ? 'Enter a nonnegative number' : null)),
+          const SizedBox(width: 8),
+          Padding(padding: const EdgeInsets.only(top: 8), child: IconButton.outlined(
+            key: const ValueKey('quantity-plus'),
+            tooltip: 'One more',
+            icon: const Icon(Icons.add),
+            onPressed: _saving ? null : () => _stepQuantity(1),
+          )),
+        ]),
         TextFormField(controller: _unit, enabled: !_saving, maxLength: 40,
           decoration: const InputDecoration(labelText: 'Unit', hintText: 'e.g. oz, jars')),
         TextFormField(controller: _location, enabled: !_saving, maxLength: 80,

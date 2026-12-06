@@ -34,6 +34,39 @@ void main() {
     expect(find.text('Top shelf'), findsOneWidget);
   });
 
+  testWidgets('Plus and minus step the quantity and never go below zero', (tester) async {
+    await tester.pumpWidget(const RecipeOrganizer());
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Pantry')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Enter item manually'));
+    await tester.pumpAndSettle();
+    final quantity = find.widgetWithText(TextFormField, 'Quantity');
+    String value() => tester.widget<TextFormField>(quantity).controller!.text;
+    final plus = find.byKey(const ValueKey('quantity-plus'));
+    final minus = find.byKey(const ValueKey('quantity-minus'));
+    expect(value(), '1');
+    await tester.tap(plus);
+    await tester.tap(plus);
+    await tester.pump();
+    expect(value(), '3');
+    for (var i = 0; i < 3; i++) {
+      await tester.tap(minus);
+      await tester.pump();
+    }
+    expect(value(), '0');
+    expect(tester.widget<IconButton>(minus).onPressed, isNull, reason: 'cannot go below zero');
+    await tester.enterText(quantity, '1.5');
+    await tester.pump();
+    await tester.tap(plus);
+    await tester.pump();
+    expect(value(), '2.5');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Item name'), 'Test beans');
+    await tester.ensureVisible(find.text('Save item'));
+    await tester.tap(find.text('Save item'));
+    await tester.pumpAndSettle();
+    expect(find.text('On shelf: 2.5'), findsOneWidget);
+  });
+
   testWidgets('Manual barcode lookup opens the saved item without changing stock', (tester) async {
     PantryStore.testDatabase!.put(const PantryItem(
       name: 'Test oats', quantity: 2, barcode: '036000291452',
