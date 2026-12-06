@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recipe_organizer/live_nutrition_reader.dart';
 import 'package:recipe_organizer/live_text_engine.dart';
+import 'package:recipe_organizer/pantry_label_report.dart';
 import 'package:recipe_organizer/pantry_label_scan.dart';
 import 'package:recipe_organizer/pantry_printed_label.dart';
 
@@ -272,7 +273,7 @@ void main() {
       at = next;
     }
     // Second, rougher reads logged a row away are left out.
-    for (final stray in ['Carots, Celery', 'MoGified']) {
+    for (final stray in ['Carots, Celery', 'MoGified', 'bae lnt']) {
       expect(column, isNot(contains(stray)));
     }
     // The sweep writes the heading out properly, so the review sees it.
@@ -301,5 +302,34 @@ void main() {
     for (final perCan in ['260', '12%', '1430mg', '62%', '770mg']) {
       expect(text, isNot(contains(perCan)));
     }
+  });
+
+  test('a long pan across the Homestyle Noodles ingredients keeps one list', () {
+    // The can was panned from one side of the picture to the other and
+    // back: every row is read once, in order, under the clean heading.
+    final page = LivePageReader();
+    final watch = LiveColumnWatch();
+    var stopped = false;
+    for (final frame in soupCan('live_scan_soup_can_homestyle_ingredients')) {
+      page.add(frame);
+      stopped = stopped || watch.add(page.columnOf(LivePageReader.ingredientsHeading));
+    }
+    final column = page.columnFrom(LivePageReader.ingredientsHeading)!;
+    printOnFailure(column);
+    final rows = column.split('\n');
+    expect(rows.first, 'Ingredients: Chicken Broth, Carrots,');
+    expect(rows.last, 'WHEAT INGREDIENTS.');
+    for (final start in ['Cooked White', 'Noodle (semolina', 'Contains less than 2%', 'Salt, Water', 'Sugar, Cream',
+        'Chloride, Soy', 'Extract, Natural', 'Onion Powder', 'Concentrate, Soy', 'Roasted Garlic', 'Parsley']) {
+      expect(rows.where((row) => row.startsWith(start)), hasLength(1), reason: start);
+    }
+    // In label order.
+    expect(column.indexOf('Modified Food Starch.'), lessThan(column.indexOf('Contains less than 2%')));
+    expect(column, isNot(contains('Seriny')), reason: '"Serving size" from the next panel');
+    expect(stopped, isFalse, reason: 'never stops partway through the pan');
+    final statements = PantryLabelReport.statementLines(page.lines, skip: column);
+    expect(statements, hasLength(1));
+    expect(statements.single, startsWith('CAUTION: EOGES ARE SHARP WHEN OPENED'));
+    expect(statements.single, isNot(contains('DISTRIBUTED')));
   });
 }

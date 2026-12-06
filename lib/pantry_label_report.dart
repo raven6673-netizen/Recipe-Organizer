@@ -90,9 +90,15 @@ class PantryLabelReport {
   /// same left edge, until its sentence ends ("CAUTION: EDGES ARE" /
   /// "SHARP WHEN OPENED."). Lines in [skip] (the ingredient list) are left.
   static List<String> statementLines(List<LiveResultLine> lines, {String skip = ''}) {
+    // "DIST. BY", an address or a phone number ends a statement.
+    final address = RegExp(
+        r'\b(?:dist(?:ributed)?|manufactured|made|packed)\.?\s+(?:by|for)\b|\b[A-Z]{2}\s+\d{5}\b|\d{3}[-.\s]\d{3}[-.\s]\d{4}|\b(?:questions|comments|call)\b',
+        caseSensitive: false);
     bool starts(String line) =>
         !PantryPrintedLabel.isIngredientsHeading(line) &&
         !skip.contains(line) &&
+        // A cut-off piece ("CONTAINS I") is not a statement.
+        RegExp(r'[A-Za-z]{2,}').allMatches(line).length >= 3 &&
         (_mayContain.hasMatch(line) || _warning.hasMatch(line) || _claim.hasMatch(line) ||
             RegExp(r'^\W*contains?\b(?!\s+less)', caseSensitive: false).hasMatch(line));
     final ordered = [for (final line in lines) if (line.settled) line]
@@ -105,12 +111,13 @@ class PantryLabelReport {
       final parts = [first.text.trim()];
       var last = first;
       final height = first.box.height;
-      while (!parts.last.endsWith('.') && parts.length < 4) {
+      while (!RegExp(r'[.!?]$').hasMatch(parts.last) && parts.length < 4) {
         final next = ordered
             .where((line) =>
                 !used.contains(line) &&
                 !starts(line.text) &&
-                line.box.top >= last.box.bottom - 0.4 * height &&
+                !address.hasMatch(line.text) &&
+                line.box.centerY > last.box.centerY + 0.5 * height &&
                 line.box.top <= last.box.bottom + 1.5 * height &&
                 (line.box.left - first.box.left).abs() <= (2 * height < 0.04 ? 0.04 : 2 * height))
             .firstOrNull;

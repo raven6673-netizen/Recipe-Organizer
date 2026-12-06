@@ -266,6 +266,9 @@ class LivePageReader {
   final _tracks = <_Track>[];
   int frames = 0;
 
+  /// Where the page sits against the first frames that read it.
+  double _shiftX = 0, _shiftY = 0;
+
   void add(LiveFrame frame) {
     frames++;
     final weight = frame.sharpness <= 0 ? 0.1 : frame.sharpness;
@@ -274,22 +277,30 @@ class LivePageReader {
         if (line.text.trim().isNotEmpty) line
     ];
     if (lines.isEmpty) return;
-    // How far the page moved: the median offset of lines read before.
+    // How far the page moved: the median offset of lines read before. The
+    // search starts where the last frame put the page, so a long pan across
+    // the label keeps its place ("Sugar, Cream" read at x 0.45, then 0.01).
     final dx = <double>[], dy = <double>[];
     for (final line in lines) {
+      final expected = line.box.shift(_shiftX, _shiftY);
       // Only nearby tracks: a hand moves the page a little between frames.
       final match = _best(
-          line,
+          LiveLine(line.text, expected, line.words, line.block),
           (track) =>
-              (track.box.centerY - line.box.centerY).abs() <= 0.2 &&
-              (track.box.centerX - line.box.centerX).abs() <= 0.3,
+              (track.box.centerY - expected.centerY).abs() <= 0.2 &&
+              (track.box.centerX - expected.centerX).abs() <= 0.3,
           minimum: 0.75);
       if (match != null) {
         dx.add(match.box.centerX - line.box.centerX);
         dy.add(match.box.centerY - line.box.centerY);
       }
     }
-    final shiftX = _median(dx), shiftY = _median(dy);
+    // A frame that matches nothing keeps the last known place.
+    if (dx.isNotEmpty) {
+      _shiftX = _median(dx);
+      _shiftY = _median(dy);
+    }
+    final shiftX = _shiftX, shiftY = _shiftY;
     final used = <_Track>{};
     for (final original in lines) {
       final line = LiveLine(
@@ -439,7 +450,8 @@ class LivePageReader {
     caseSensitive: false,
   );
 
-  static final _allergens = RegExp(r'^\W*contains\b', caseSensitive: false);
+  // "CONTAINS EGG, MILK…", not "Contains less than 2% of:" inside the list.
+  static final _allergens = RegExp(r'^\W*contains\b(?!\s*(?:less|2\s*%|one or more))', caseSensitive: false);
   // "DIST. BY", misread as "LST. BY" or "UST. BY", or an address line
   // ("INC, MINNEAPOLIS, MN 55440").
   static final _distributor = RegExp(
@@ -458,14 +470,45 @@ class LivePageReader {
   /// gap below) and every line in it is confirmed.
   ({String text, int lines, int confirmed, bool complete})? columnOf(RegExp heading) {
     final all = lines;
-    final start = all.where((line) => heading.hasMatch(line.text)).firstOrNull;
-    if (start == null) return null;
+    // A heading read at the edge of the picture as the camera panned
+    // ("Ingredlents: Chlc.") sits apart from the list: the heading is the
+    // one with the most confirmed lines under it.
+    ({String text, int lines, int confirmed, bool complete})? best;
+    LiveResultLine? bestStart;
+    for (final start in all.where((line) => heading.hasMatch(line.text))) {
+      final column = _columnUnder(start, all);
+      if (best == null ||
+          // A heading read often enough to trust comes first.
+          (start.settled && !bestStart!.settled) ||
+          (start.settled == bestStart!.settled && column.confirmed > best.confirmed) ||
+          (start.settled == bestStart.settled &&
+              column.confirmed == best.confirmed &&
+              (column.lines > best.lines ||
+                  // The fuller read of the heading row.
+                  (column.lines == best.lines && start.text.length > bestStart.text.length)))) {
+        best = column;
+        bestStart = start;
+      }
+    }
+    return best;
+  }
+
+  ({String text, int lines, int confirmed, bool complete}) _columnUnder(
+      LiveResultLine start, List<LiveResultLine> all) {
     var ended = false;
     final height = start.box.height;
     bool aligned(LiveResultLine line) => (line.box.left - start.box.left).abs() <= math.max(0.06, 3 * height);
     final picked = [start];
+    // The row that ended the allergen sentence: other reads of that row
+    // ("RFS9TE WHEAT INGREDIENTS." and "WHEAT INGREDIENTS.") still count.
+    LiveResultLine? lastRow;
     for (final line in all) {
       if (identical(line, start) || line.box.top < start.box.top) continue;
+      if (lastRow != null) {
+        if (line.box.top > lastRow.box.bottom + height) break;
+        final sameWords = _covers(line.text, lastRow.text) || _covers(lastRow.text, line.text);
+        if (line.box.verticalOverlap(lastRow.box) < 0.5 && !sameWords) continue;
+      }
       // A line can start a little left of the column when the panel beside
       // it bled in ("SOURCES Buttermilk, Butter"), as long as it runs on
       // across the column.
@@ -484,9 +527,11 @@ class LivePageReader {
       }
       picked.add(line);
       // The allergen statement ends the list once its sentence ends.
-      if (picked.any((other) => _allergens.hasMatch(other.text)) && line.text.trimRight().endsWith('.')) {
+      if (lastRow == null &&
+          picked.any((other) => _allergens.hasMatch(other.text)) &&
+          line.text.trimRight().endsWith('.')) {
         ended = true;
-        break;
+        lastRow = line;
       }
     }
     // A short piece whose words all sit in a fuller line of the column
@@ -532,6 +577,9 @@ class LivePageReader {
         bool scrapOf(LiveResultLine piece, LiveResultLine row) {
           final words = _bareWords(piece.text), others = _bareWords(row.text);
           if (identical(piece, start) || words.isEmpty || piece.text.length >= row.text.length) return false;
+          // A garbled read of the same row ends as it does ("bae lnt Eg9
+          // Noodle" on "Chicken Meat, Egg Noodle").
+          if (others.isNotEmpty && LiveText.similarity(words.last, others.last) >= 0.8) return true;
           if (!piece.settled) return words.length <= 3;
           // One word lying across most of a fuller row ("Bterm" on
           // "Buttermilk, Butter") is part of it, however badly read.
@@ -542,6 +590,25 @@ class LivePageReader {
         }
 
         final scrap = overlap >= 0.5 && (scrapOf(a, b) || scrapOf(b, a));
+        // The same row logged a row or two away while the item turned
+        // ("Coked White Chicken Meat, Egg" under "Cooked White Chicken
+        // Meat, Egg"): the read inside the column wins.
+        final gap = math.max(a.box.top, b.box.top) - math.min(a.box.bottom, b.box.bottom);
+        if (!scrap &&
+            overlap < 0.4 &&
+            gap <= 2 * height &&
+            LiveText.similarity(LiveText.key(a.text), LiveText.key(b.text)) >= 0.8) {
+          final first = rank(a), second = rank(b);
+          final loser = identical(a, start)
+              ? b
+              : identical(b, start)
+                  ? a
+                  : first != second
+                      ? (first > second ? b : a)
+                      : (a.text.length >= b.text.length ? b : a);
+          doubled.add(loser);
+          continue;
+        }
         if (!scrap && (overlap < 0.4 || !_related(a.text, b.text))) continue;
         // The heading line is never the one dropped.
         if (identical(a, start) || identical(b, start)) {
@@ -549,12 +616,15 @@ class LivePageReader {
           continue;
         }
         // A read that holds all of the other one and more ("Oil, Salt,
-        // Sugar…" over "Oil, S") wins, confirmed or not.
-        if (a.text.length > b.text.length && _covers(a.text, b.text)) {
+        // Sugar…" over "Oil, S") wins, confirmed or not, unless its extra
+        // words run past the column ("Soybean Oil, Seriny" from "Serving
+        // size" beside it).
+        bool inside(LiveResultLine line) => line.box.right <= edge;
+        if (a.text.length > b.text.length && _covers(a.text, b.text) && (inside(a) || !inside(b))) {
           doubled.add(b);
           continue;
         }
-        if (b.text.length > a.text.length && _covers(b.text, a.text)) {
+        if (b.text.length > a.text.length && _covers(b.text, a.text) && (inside(b) || !inside(a))) {
           doubled.add(a);
           continue;
         }
