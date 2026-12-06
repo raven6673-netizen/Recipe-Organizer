@@ -99,7 +99,10 @@ void main() {
       expect(packageSizeOrEmpty('170'), '');
       expect(packageSizeOrEmpty('15 ml', serving: '1 Tbsp (15 ml)'), '');
       expect(packageSizeOrEmpty('1.2 g', serving: '1/4 tsp (1.2 g)'), '');
-      expect(packageSizeOrEmpty('28 g', serving: '28g'), '');
+      expect(packageSizeOrEmpty('28 g', serving: '1/3 cup (28g)'), '');
+      // The whole can entered as one serving: the size is real.
+      expect(packageSizeOrEmpty('524g', serving: '1 portion (524 g)'), '524g');
+      expect(packageSizeOrEmpty('1 oz', serving: '1 oz'), '1 oz');
       expect(packageSizeOrEmpty('500 ml', serving: '1 Tbsp (15 ml)'), '500 ml');
       expect(packageSizeOrEmpty('12 oz (340 g)', serving: '28 g'), '12 oz (340 g)');
       expect(packageSizeOrEmpty('6 ct'), '6 ct');

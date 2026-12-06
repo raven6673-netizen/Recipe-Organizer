@@ -159,7 +159,8 @@ class PantryCatalog {
 
 /// [size] as a package size, or empty when it cannot be one: a number with
 /// no unit ("170"), or the serving size entered in its place ("15 ml" for
-/// a bottle whose serving is "1 Tbsp (15 ml)"). Online product data is
+/// a bottle whose serving is "1 Tbsp (15 ml)"). A serving that is the whole
+/// package ("1 portion (524 g)") leaves the size alone. Online product data is
 /// entered by hand and often mixes the two up.
 String packageSizeOrEmpty(String size, {String serving = ''}) {
   final amount = RegExp(
@@ -170,7 +171,13 @@ String packageSizeOrEmpty(String size, {String serving = ''}) {
       '${double.tryParse(match[1]!.replaceAll(',', '.'))} ${match[2]!.toLowerCase().replaceAll(RegExp(r'[.\s]'), '')}';
   final sizes = amount.allMatches(size).toList();
   if (sizes.isEmpty) return '';
-  final servings = {for (final match in amount.allMatches(serving)) key(match)};
+  // Only a serving in kitchen measures ("1 Tbsp (15 ml)") is a real
+  // serving: "1 portion (524 g)" is the whole can entered as a serving.
+  final measured = RegExp(
+    r'\b(?:tsp|tbsp|teaspoons?|tablespoons?|cups?|slices?|pieces?|pcs?|sticks?|scoops?|crackers?|links?)\b',
+    caseSensitive: false,
+  ).hasMatch(serving);
+  final servings = measured ? {for (final match in amount.allMatches(serving)) key(match)} : const <String>{};
   if (sizes.every((match) => servings.contains(key(match)))) return '';
   return size;
 }
