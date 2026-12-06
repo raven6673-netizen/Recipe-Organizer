@@ -1,22 +1,28 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:recipe_organizer/live_text_camera.dart';
+import 'package:recipe_organizer/live_text_engine.dart';
 import 'package:recipe_organizer/pantry_printed_label.dart';
 import 'package:recipe_organizer/pantry_sweep_camera.dart';
-import 'package:recipe_organizer/pantry_sweep_readings.dart';
 import 'package:recipe_organizer/pantry_wraparound_scan.dart';
 
 class FakePantrySweepCamera implements PantrySweepCamera {
-  late ValueChanged<String> emitText;
+  late ValueChanged<LiveFrame> emitFrame;
   int starts = 0, closes = 0;
 
   @override
-  Future<void> start(ValueChanged<String> onText, VoidCallback onCameraError) async {
+  Future<void> start(ValueChanged<LiveFrame> onFrame, VoidCallback onCameraError) async {
     starts++;
-    emitText = onText;
+    emitFrame = onFrame;
   }
 
   @override
   Widget buildPreview() => const Text('Test camera preview');
+
+  @override
+  Future<String?> takePhoto() async => null;
 
   @override
   Future<void> close() async {
@@ -24,21 +30,29 @@ class FakePantrySweepCamera implements PantrySweepCamera {
   }
 }
 
+/// A can label turned past the camera: word [i] of each row sits at
+/// 0.5 + 0.09 × (i − turn), so a few words are in the middle at a time.
+LiveFrame canFrame(List<List<String>> rows, int turn, {Map<String, String> misread = const {}}) => LiveFrame([
+  for (final (r, row) in rows.indexed)
+    LiveLine(row.join(' '), LiveBox(0, 0.3 + r * 0.1, 1, 0.34 + r * 0.1), [
+      for (final (i, word) in row.indexed)
+        if (0.5 + 0.09 * (i - turn) case final x when x > 0 && x < 1)
+          LiveWord(misread[word] ?? word, LiveBox(x - 0.04, 0.3 + r * 0.1, x + 0.04, 0.34 + r * 0.1)),
+    ]),
+]);
+
 void main() {
-  test('keeps novel sections and printed warnings, bounded and in order', () {
-    final data = PantrySweepReadings();
-    expect(data.add('1234'), isFalse);
-    expect(data.add('Ingredients: Tomatoes, sea salt, vegetable broth,'), isTrue);
-    expect(data.add('INGREDIENTS: TOMATOES, SEA SALT, VEGETABLE BROTH,'), isFalse);
-    expect(data.add('sea salt, vegetable broth, celery.'), isTrue);
-    expect(data.add('Contains: Celery.'), isTrue);
-    expect(data.add('Whey.'), isTrue);
-    expect(data.snapshot(), hasLength(4));
-    for (var i = 0; i < PantrySweepReadings.limit; i++) {
-      data.add('tomato extract number $i');
+  test('sharpness drops when the frame is blurred', () {
+    const width = 64, height = 64;
+    final sharp = Uint8List(width * height);
+    final flat = Uint8List(width * height)..fillRange(0, width * height, 128);
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        sharp[y * width + x] = (x ~/ 2 + y ~/ 2).isEven ? 20 : 230;
+      }
     }
-    expect(data.snapshot(), hasLength(PantrySweepReadings.limit));
-    expect(data.add('New read more words'), isFalse);
+    expect(LiveSharpness.ofLuma(sharp, width, height, width, step: 1), greaterThan(0.9));
+    expect(LiveSharpness.ofLuma(flat, width, height, width, step: 1), 0);
   });
 
   testWidgets('one start, multiple frames, and one stop open editable review', (tester) async {
@@ -71,11 +85,17 @@ void main() {
     await tap('Continuous scan');
     await tap('Start continuous scan');
     expect(find.text('Test camera preview'), findsOneWidget);
-    camera.emitText('Ingredients: Tomatoes, sea salt, vegetable broth,');
-    camera.emitText('Ingredients: Tomatoes, sea salt, vegetable broth,');
-    camera.emitText('sea salt, vegetable broth, celery.\nContains: celery.');
+    const label = [
+      ['Ingredients:', 'Tomatoes,', 'sea', 'salt,', 'vegetable', 'broth,', 'celery.'],
+      ['Contains:', 'celery.'],
+    ];
+    for (var turn = 0; turn <= 5; turn++) {
+      camera.emitFrame(canFrame(label, turn));
+      // The same view again, with the edge of the can misread.
+      if (turn.isOdd) camera.emitFrame(canFrame(label, turn, misread: {'salt,': 'sait,'}));
+    }
     await tester.pump();
-    expect(find.text('Text sections read: 2'), findsOneWidget);
+    expect(find.text('Words read: 9'), findsOneWidget);
     await tap('Stop and review');
     expect(camera.starts, 1);
     expect(camera.closes, 1);
