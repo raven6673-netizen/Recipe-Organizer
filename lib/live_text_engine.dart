@@ -13,6 +13,7 @@ class LiveBox {
     final smaller = math.min(height, other.height);
     return smaller <= 0 ? 0 : (overlap / smaller).clamp(0, 1).toDouble();
   }
+
   bool overlapsHorizontally(LiveBox other) => math.min(right, other.right) > math.max(left, other.left);
 
   /// Shared width as a share of the narrower box.
@@ -48,7 +49,9 @@ class LiveFrame {
 
   /// A compact form, so scans recorded on a phone can be replayed in tests.
   Map<String, Object?> toJson() {
-    List<double> box(LiveBox b) => [for (final v in [b.left, b.top, b.right, b.bottom]) (v * 10000).round() / 10000];
+    List<double> box(LiveBox b) => [
+          for (final v in [b.left, b.top, b.right, b.bottom]) (v * 10000).round() / 10000
+        ];
     return {
       's': (sharpness * 1000).round() / 1000,
       'l': [
@@ -57,7 +60,9 @@ class LiveFrame {
             't': line.text,
             'b': box(line.box),
             if (line.block case final block?) 'k': box(block),
-            'w': [for (final word in line.words) [word.text, ...box(word.box)]],
+            'w': [
+              for (final word in line.words) [word.text, ...box(word.box)]
+            ],
           },
       ],
     };
@@ -68,13 +73,18 @@ class LiveFrame {
       final v = [for (final n in value! as List) (n as num).toDouble()];
       return LiveBox(v[0], v[1], v[2], v[3]);
     }
+
     return LiveFrame([
       for (final line in json['l']! as List)
         if (line case final Map<String, Object?> line)
-          LiveLine(line['t']! as String, box(line['b']), [
-            for (final word in line['w']! as List)
-              if (word case [final String text, ...final rest]) LiveWord(text, box(rest)),
-          ], line['k'] == null ? null : box(line['k'])),
+          LiveLine(
+              line['t']! as String,
+              box(line['b']),
+              [
+                for (final word in line['w']! as List)
+                  if (word case [final String text, ...final rest]) LiveWord(text, box(rest)),
+              ],
+              line['k'] == null ? null : box(line['k'])),
     ], sharpness: (json['s']! as num).toDouble());
   }
 }
@@ -120,26 +130,51 @@ class _Track {
   LiveBox box;
   LiveBox? block;
   final readings = <String, double>{};
+
+  /// Where each reading was seen: a piece cut off by the edge of the
+  /// picture sits apart from the full line.
+  final places = <String, LiveBox>{};
   int seen = 0;
+
+  /// Where the chosen reading was seen.
+  LiveBox get place => places[consensus] ?? box;
   double get weight => readings.values.fold(0, (sum, value) => sum + value);
   String? _consensus;
 
   void add(LiveLine line, double weight) {
     // Ease toward the new position so a shaky hand does not jump the track.
     box = LiveBox(
-      box.left * 0.7 + line.box.left * 0.3, box.top * 0.7 + line.box.top * 0.3,
-      box.right * 0.7 + line.box.right * 0.3, box.bottom * 0.7 + line.box.bottom * 0.3,
+      box.left * 0.7 + line.box.left * 0.3,
+      box.top * 0.7 + line.box.top * 0.3,
+      box.right * 0.7 + line.box.right * 0.3,
+      box.bottom * 0.7 + line.box.bottom * 0.3,
     );
     final next = line.block;
     final last = block;
-    block = next == null || last == null ? next ?? last : LiveBox(
-      last.left * 0.7 + next.left * 0.3, last.top * 0.7 + next.top * 0.3,
-      last.right * 0.7 + next.right * 0.3, last.bottom * 0.7 + next.bottom * 0.3,
-    );
-    readings.update(line.text.trim(), (sum) => sum + weight, ifAbsent: () => weight);
+    block = next == null || last == null
+        ? next ?? last
+        : LiveBox(
+            last.left * 0.7 + next.left * 0.3,
+            last.top * 0.7 + next.top * 0.3,
+            last.right * 0.7 + next.right * 0.3,
+            last.bottom * 0.7 + next.bottom * 0.3,
+          );
+    final text = line.text.trim();
+    readings.update(text, (sum) => sum + weight, ifAbsent: () => weight);
+    final seenAt = places[text];
+    places[text] = seenAt == null
+        ? line.box
+        : LiveBox(
+            seenAt.left * 0.7 + line.box.left * 0.3,
+            seenAt.top * 0.7 + line.box.top * 0.3,
+            seenAt.right * 0.7 + line.box.right * 0.3,
+            seenAt.bottom * 0.7 + line.box.bottom * 0.3,
+          );
     if (readings.length > 12) {
       // Keep the cost bounded: drop the weakest one-off misread.
-      readings.remove(readings.entries.reduce((a, b) => b.value < a.value ? b : a).key);
+      final weakest = readings.entries.reduce((a, b) => b.value < a.value ? b : a).key;
+      readings.remove(weakest);
+      places.remove(weakest);
     }
     seen++;
     _consensus = null;
@@ -168,6 +203,20 @@ class _Track {
         medoid = candidate.key;
       }
     }
+    // A line cut off by the edge of the picture reads as a piece of
+    // itself; a fuller reading that holds the medoid wins if read enough.
+    final core = LiveText.key(medoid).split(' ');
+    final medoidWeight = readings[medoid]!;
+    bool holds(String text) {
+      final words = LiveText.key(text).split(' ');
+      return core.every((word) => words.any((other) => LiveText.similarity(other, word) >= 0.6));
+    }
+
+    final fuller = entries
+        .where((entry) => entry.key.length > medoid.length + 3 && holds(entry.key) && entry.value * 4 >= medoidWeight)
+        .fold<MapEntry<String, double>?>(
+            null, (best, entry) => best == null || entry.value > best.value ? entry : best);
+    if (fuller != null) medoid = fuller.key;
     final length = medoid.split(RegExp(r'\s+')).length;
     final same = [
       for (final entry in entries)
@@ -215,15 +264,21 @@ class LivePageReader {
   void add(LiveFrame frame) {
     frames++;
     final weight = frame.sharpness <= 0 ? 0.1 : frame.sharpness;
-    final lines = [for (final line in frame.lines) if (line.text.trim().isNotEmpty) line];
+    final lines = [
+      for (final line in frame.lines)
+        if (line.text.trim().isNotEmpty) line
+    ];
     if (lines.isEmpty) return;
     // How far the page moved: the median offset of lines read before.
     final dx = <double>[], dy = <double>[];
     for (final line in lines) {
       // Only nearby tracks: a hand moves the page a little between frames.
-      final match = _best(line, (track) =>
-          (track.box.centerY - line.box.centerY).abs() <= 0.2 &&
-          (track.box.centerX - line.box.centerX).abs() <= 0.3, minimum: 0.75);
+      final match = _best(
+          line,
+          (track) =>
+              (track.box.centerY - line.box.centerY).abs() <= 0.2 &&
+              (track.box.centerX - line.box.centerX).abs() <= 0.3,
+          minimum: 0.75);
       if (match != null) {
         dx.add(match.box.centerX - line.box.centerX);
         dy.add(match.box.centerY - line.box.centerY);
@@ -232,12 +287,15 @@ class LivePageReader {
     final shiftX = _median(dx), shiftY = _median(dy);
     final used = <_Track>{};
     for (final original in lines) {
-      final line = LiveLine(original.text, original.box.shift(shiftX, shiftY), original.words,
-          original.block?.shift(shiftX, shiftY));
-      final track = _best(line, (track) =>
-          !used.contains(track) &&
-          track.box.verticalOverlap(line.box) >= 0.5 &&
-          track.box.overlapsHorizontally(line.box), minimum: 0.6);
+      final line = LiveLine(
+          original.text, original.box.shift(shiftX, shiftY), original.words, original.block?.shift(shiftX, shiftY));
+      final track = _best(
+          line,
+          (track) =>
+              !used.contains(track) &&
+              track.box.verticalOverlap(line.box) >= 0.5 &&
+              track.box.overlapsHorizontally(line.box),
+          minimum: 0.6);
       final target = track ?? (_Track(line.box)..box = line.box);
       if (track == null) _tracks.add(target);
       // Print near the edges of the picture is squeezed on a curved
@@ -246,6 +304,22 @@ class LivePageReader {
       target.add(line, weight * (1 - 0.5 * edge));
       used.add(target);
     }
+  }
+
+  /// [longer] holds all of [shorter]'s words and more, and was read often
+  /// enough to trust.
+  /// How much text a track has confirmed: a full line read nine times
+  /// outweighs a fragment of it read a dozen times.
+  static double _mass(_Track track) => track.weight * LiveText.key(track.consensus).split(' ').length;
+
+  static bool _extends(_Track longer, _Track shorter) {
+    final a = LiveText.key(longer.consensus), b = LiveText.key(shorter.consensus);
+    if (a.length <= b.length || longer.seen < 3) return false;
+    if (a.contains(b)) return true;
+    // Every word of the shorter read is in the longer one, misreads aside
+    // ("Butter, Guar Gum, Soy" in "Buttermilk*, Butter, Guar Gum, Soy").
+    final words = a.split(' ');
+    return b.split(' ').every((word) => words.any((other) => LiveText.similarity(other, word) >= 0.75));
   }
 
   _Track? _best(LiveLine line, bool Function(_Track) allowed, {required double minimum}) {
@@ -272,30 +346,114 @@ class LivePageReader {
   List<LiveResultLine> get lines {
     // Where two tracks cover the same spot (the same print split two ways),
     // keep the one read more.
-    final tracks = [for (final track in _tracks) if (track.seen >= math.min(2, settleAfter)) track]
-      ..sort((a, b) => b.weight.compareTo(a.weight));
+    final tracks = [
+      for (final track in _tracks)
+        if (track.seen >= math.min(2, settleAfter)) track
+    ]..sort((a, b) => _mass(b).compareTo(_mass(a)));
     final kept = <_Track>[];
     for (final track in tracks) {
-      if (!kept.any((other) => other.box.verticalOverlap(track.box) >= 0.5 && other.box.sharesWidth(track.box) >= 0.5)) {
+      // Overlapping tracks with unrelated words ("*Dried" beside
+      // "CONTAINS EGG, MILK") are separate print, and both are kept.
+      final index = kept.indexWhere((other) =>
+          other.place.verticalOverlap(track.place) >= 0.5 &&
+          other.place.sharesWidth(track.place) >= 0.5 &&
+          _related(other.consensus, track.consensus));
+      if (index < 0) {
         kept.add(track);
+      } else if (_extends(track, kept[index])) {
+        // A fuller read of the same line ("CONTAINS EGG, MILK, SOY AND"
+        // over "CONTAINS", read more often while the can turned) wins.
+        kept[index] = track;
       }
     }
     return [
       for (final track in kept)
         (
           text: track.consensus,
-          box: track.box,
+          box: track.place,
           settled: track.seen >= settleAfter && track.agreement >= 0.5,
           block: track.block,
         ),
     ]..sort((a, b) => a.box.centerY.compareTo(b.box.centerY));
   }
 
+  /// Whether the shorter reading's words appear in the other.
+  static bool _related(String a, String b) {
+    final first = LiveText.key(a).split(' '), second = LiveText.key(b).split(' ');
+    final (short, long) = first.length <= second.length ? (first, second) : (second, first);
+    final shared = short.where((word) => long.any((other) => LiveText.similarity(other, word) >= 0.6)).length;
+    // One garbled word ("ROina wheat, egg" under "(semolina wheat, egg")
+    // still marks the same print.
+    return shared >= (short.length * 2 / 3).ceil();
+  }
+
   int get settled => lines.where((line) => line.settled).length;
+
+  /// Every tracked line with all its readings, for tuning on recordings.
+  List<({LiveBox box, Map<String, double> readings, int seen})> get debugTracks => [
+        for (final track in _tracks) (box: track.box, readings: Map.of(track.readings), seen: track.seen),
+      ];
 
   /// The page as text: paragraph by paragraph, as the recognizer grouped
   /// them, joining lines that sit side by side within a paragraph.
   String get text => [for (final block in blocksOf(lines)) rowsOf(block).join('\n')].join('\n');
+
+  static final _allergens = RegExp(r'^\W*contains\b', caseSensitive: false);
+  static final _distributor = RegExp(r'^\W*(?:dist|dst|distributed|manufactured for|mfd)\b', caseSensitive: false);
+
+  /// The column that starts at a heading ("Ingredients:"): lines aligned
+  /// with the heading's left edge, from the heading down until a gap. Text
+  /// printed beside the column (a nutrition table, a barcode) is left out.
+  /// Null when no line matches [heading].
+  String? columnFrom(RegExp heading) {
+    final all = lines;
+    final start = all.where((line) => heading.hasMatch(line.text)).firstOrNull;
+    if (start == null) return null;
+    final height = start.box.height;
+    final picked = [start];
+    for (final line in all) {
+      if (identical(line, start) || line.box.top < start.box.top) continue;
+      // A line can start a little left of the column when the panel beside
+      // it bled in ("SOURCES Buttermilk, Butter"), as long as it runs on
+      // across the column.
+      final aligned = (line.box.left - start.box.left).abs() <= math.max(0.06, 3 * height);
+      final bled = line.box.left < start.box.left &&
+          line.box.left >= start.box.left - 0.12 &&
+          line.box.right >= start.box.left + 0.25;
+      if (!aligned && !bled) continue;
+      if (line.box.top - picked.last.box.bottom > 3 * height) break;
+      // The distributor's address follows the list, not part of it.
+      if (_distributor.hasMatch(line.text)) break;
+      picked.add(line);
+      // The allergen statement ends the list once its sentence ends.
+      if (picked.any((other) => _allergens.hasMatch(other.text)) && line.text.trimRight().endsWith('.')) break;
+    }
+    // A short piece whose words all sit in a fuller line of the column
+    // was logged in the wrong place while the item turned.
+    bool echo(LiveResultLine line) {
+      // Allergen and warning lines are never dropped.
+      if (RegExp(r'\b(?:contains?|may|allerg|warning|manufactured|processed)', caseSensitive: false)
+          .hasMatch(line.text)) {
+        return false;
+      }
+      final words = LiveText.key(line.text).split(' ');
+      return words.length <= 3 &&
+          picked.any((other) {
+            if (identical(other, line) || other.text.length < line.text.length * 2) return false;
+            // A piece on the same row as a fuller line is a cut-off part of it
+            // ("noina" from "(semolina"), so a looser match will do.
+            final minimum = other.box.verticalOverlap(line.box) >= 0.5 ? 0.6 : 0.75;
+            return words.every((word) => LiveText.key(other.text)
+                .split(' ')
+                .any((w) => w.contains(word) || LiveText.similarity(w, word) >= minimum));
+          });
+    }
+
+    return [
+      for (final line in picked)
+        if (identical(line, start) || !echo(line)) line.text
+    ].join('\n');
+  }
 
   /// Lines grouped into paragraphs, top to bottom. Lines whose paragraphs
   /// overlap are one paragraph; lines with no paragraph form one together.
@@ -310,10 +468,14 @@ class LivePageReader {
         groups.add((area: area, lines: [line]));
       } else {
         final group = groups[index];
-        final joined = group.area == null || area == null ? null : LiveBox(
-          math.min(group.area!.left, area.left), math.min(group.area!.top, area.top),
-          math.max(group.area!.right, area.right), math.max(group.area!.bottom, area.bottom),
-        );
+        final joined = group.area == null || area == null
+            ? null
+            : LiveBox(
+                math.min(group.area!.left, area.left),
+                math.min(group.area!.top, area.top),
+                math.max(group.area!.right, area.right),
+                math.max(group.area!.bottom, area.bottom),
+              );
         groups[index] = (area: joined, lines: [...group.lines, line]);
       }
     }
@@ -356,7 +518,8 @@ class LivePageReader {
     return out;
   }
 
-  static bool _sameWord(String a, String b) => LiveText.similarity(a, b) >= (math.max(a.length, b.length) <= 3 ? 1 : 0.6);
+  static bool _sameWord(String a, String b) =>
+      LiveText.similarity(a, b) >= (math.max(a.length, b.length) <= 3 ? 1 : 0.6);
 
   /// [right] continues [left]: drop it if [left] already holds it, else
   /// join at the longest overlap of [left]'s end with [right]'s start.
@@ -397,8 +560,7 @@ class LiveWrapReader {
   final _rows = <_Row>[];
   int frames = 0, stitched = 0;
 
-  static bool _same(String a, String b) =>
-      LiveText.similarity(a, b) >= (math.max(a.length, b.length) <= 3 ? 1 : 0.75);
+  static bool _same(String a, String b) => LiveText.similarity(a, b) >= (math.max(a.length, b.length) <= 3 ? 1 : 0.75);
 
   void add(LiveFrame frame) {
     frames++;
@@ -419,7 +581,9 @@ class LiveWrapReader {
 
   void _merge(_Row row, List<String> fragment, double weight) {
     if (row.words.isEmpty) {
-      row.words.addAll([for (final word in fragment) {word: weight}]);
+      row.words.addAll([
+        for (final word in fragment) {word: weight}
+      ]);
       return;
     }
     final current = row.text;
@@ -438,6 +602,7 @@ class LiveWrapReader {
       }
       return 0;
     }
+
     // Already inside the row: vote on those words.
     for (var start = 0; start + fragment.length <= current.length; start++) {
       if (Iterable<int>.generate(fragment.length).every((i) => _same(current[start + i], fragment[i]))) {
@@ -453,13 +618,17 @@ class LiveWrapReader {
       for (var i = 0; i < forward; i++) {
         row.words[current.length - forward + i].update(fragment[i], (sum) => sum + weight, ifAbsent: () => weight);
       }
-      row.words.addAll([for (final word in fragment.skip(forward)) {word: weight}]);
+      row.words.addAll([
+        for (final word in fragment.skip(forward)) {word: weight}
+      ]);
       stitched++;
     } else if (backward > 0) {
       for (var i = 0; i < backward; i++) {
         row.words[i].update(fragment[fragment.length - backward + i], (sum) => sum + weight, ifAbsent: () => weight);
       }
-      row.words.insertAll(0, [for (final word in fragment.take(fragment.length - backward)) {word: weight}]);
+      row.words.insertAll(0, [
+        for (final word in fragment.take(fragment.length - backward)) {word: weight}
+      ]);
       stitched++;
     }
     // No overlap: the item turned too far between frames; skip this piece.
@@ -468,7 +637,10 @@ class LiveWrapReader {
   /// Rows top to bottom.
   String get text {
     final rows = [..._rows]..sort((a, b) => a.centerY.compareTo(b.centerY));
-    return [for (final row in rows) if (row.words.isNotEmpty) row.text.join(' ')].join('\n');
+    return [
+      for (final row in rows)
+        if (row.words.isNotEmpty) row.text.join(' ')
+    ].join('\n');
   }
 
   int get words => _rows.fold(0, (sum, row) => sum + row.words.length);

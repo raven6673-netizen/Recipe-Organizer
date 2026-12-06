@@ -151,4 +151,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Total Carbohydrate 15g 5%'), findsOneWidget);
   });
+
+  test('a sweep around the can reads the ingredient column in order, allergens included', () {
+    final page = LivePageReader();
+    for (final frame in soupCan('live_sweep_soup_can')) {
+      page.add(frame);
+    }
+    final column = page.columnFrom(RegExp(r'^\W*[il1]ngredients?\b', caseSensitive: false))!;
+    printOnFailure(column);
+    var at = -1;
+    for (final part in ['Ingredients: Chicken Broth', 'Carrots, Celery', 'Modified Food Starch', 'Potassium Chloride',
+        'Yeast Extract', 'Isolate, Whey Powder', 'Onion Powder', 'Buttermilk', 'Lecithin, Beta Carotene',
+        'CONTAINS EGG', 'WHEAT INGREDIENTS']) {
+      final next = column.indexOf(part);
+      expect(next, greaterThan(at), reason: '"$part" missing or out of order');
+      at = next;
+    }
+    // Nutrition rows beside the column and the distributor's address stay out.
+    expect(column, isNot(contains('Calories')));
+    expect(column, isNot(contains('Total Fat')));
+    expect(column, isNot(contains('GENERAL MILLS')));
+  });
 }

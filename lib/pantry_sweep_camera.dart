@@ -21,6 +21,8 @@ class _PantrySweepPageState extends State<PantrySweepPage> with WidgetsBindingOb
   PantrySweepCamera? _camera;
   // The flat middle strip of each frame, stitched as the can turns. The
   // page reader is a fallback for a flat label held still.
+  static final _ingredientsHeading = RegExp(r'^\W*[il1]ngredients?\b', caseSensitive: false);
+  static int _words(String text) => text.split(RegExp(r'\s+')).where((word) => word.isNotEmpty).length;
   LiveWrapReader _wrap = LiveWrapReader();
   LivePageReader _page = LivePageReader();
   Timer? _limit;
@@ -94,8 +96,14 @@ class _PantrySweepPageState extends State<PantrySweepPage> with WidgetsBindingOb
     });
     await _release(camera);
     if (!mounted) return;
+    // When the whole ingredient column fits in view, the lines under the
+    // "Ingredients" heading read cleaner than strips stitched as the can
+    // turned; stitching is for lists that wrap out of view.
+    final column = _page.columnFrom(_ingredientsHeading)?.trim() ?? '';
     final wrapped = _wrap.text.trim();
-    final result = [if (wrapped.isNotEmpty) wrapped else if (_page.text.trim() case final flat when flat.isNotEmpty) flat];
+    final flat = _page.text.trim();
+    final best = column.isNotEmpty && _words(column) * 2 >= _words(wrapped) ? column : wrapped;
+    final result = [if (best.isNotEmpty) best else if (flat.isNotEmpty) flat];
     if (result.isNotEmpty) {
       Navigator.pop(context, result);
     } else {
@@ -128,49 +136,56 @@ class _PantrySweepPageState extends State<PantrySweepPage> with WidgetsBindingOb
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Continuous can scan')),
-    body: SafeArea(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(_active
-                ? 'Keep the phone steady and turn the can slowly in one direction. '
-                  'Only the middle of the picture is read, so every word passes through it. '
-                  'Stop after the full ingredient list and warnings pass through.'
-                : 'Aim at the Ingredients heading. Tap Start and wait for the live camera before rotating.'),
-          ),
-          Expanded(
-            child: Center(
-              child: _active && _camera != null
-                  ? _camera!.buildPreview()
-                  : Icon(_finishing ? Icons.fact_check_outlined : Icons.center_focus_strong, size: 72),
-            ),
-          ),
-          if (_message != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Semantics(liveRegion: true, child: Text(_message!)),
-            ),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (_active) Text('Words read: ${_wrap.words}'),
-                FilledButton(
-                  onPressed: _starting || _finishing ? null
-                      : _active ? () => unawaited(_stop()) : _start,
-                  child: Text(_starting ? 'Opening camera…'
-                      : _finishing ? 'Preparing review…'
-                      : _active ? 'Stop and review' : 'Start continuous scan'),
+        appBar: AppBar(title: const Text('Continuous can scan')),
+        body: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(_active
+                    ? 'Keep the phone steady and turn the can slowly in one direction. '
+                        'Only the middle of the picture is read, so every word passes through it. '
+                        'Stop after the full ingredient list and warnings pass through.'
+                    : 'Aim at the Ingredients heading. Tap Start and wait for the live camera before rotating.'),
+              ),
+              Expanded(
+                child: Center(
+                  child: _active && _camera != null
+                      ? _camera!.buildPreview()
+                      : Icon(_finishing ? Icons.fact_check_outlined : Icons.center_focus_strong, size: 72),
                 ),
-              ],
-            ),
+              ),
+              if (_message != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Semantics(liveRegion: true, child: Text(_message!)),
+                ),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_active) Text('Words read: ${_wrap.words}'),
+                    FilledButton(
+                      onPressed: _starting || _finishing
+                          ? null
+                          : _active
+                              ? () => unawaited(_stop())
+                              : _start,
+                      child: Text(_starting
+                          ? 'Opening camera…'
+                          : _finishing
+                              ? 'Preparing review…'
+                              : _active
+                                  ? 'Stop and review'
+                                  : 'Start continuous scan'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
-    ),
-  );
+        ),
+      );
 }
