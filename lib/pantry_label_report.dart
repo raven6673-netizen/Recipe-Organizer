@@ -126,7 +126,9 @@ class PantryLabelReport {
         parts.add(next.text.trim());
         last = next;
       }
-      found.add(parts.join(' '));
+      final statement = parts.join(' ');
+      // Read twice while the item turned: one is enough.
+      if (!found.any((other) => LiveText.similarity(other, statement) >= 0.8)) found.add(statement);
     }
     return found;
   }

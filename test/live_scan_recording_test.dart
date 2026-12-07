@@ -332,4 +332,44 @@ void main() {
     expect(statements.single, startsWith('CAUTION: EOGES ARE SHARP WHEN OPENED'));
     expect(statements.single, isNot(contains('DISTRIBUTED')));
   });
+
+  test('a close-up rescan of the Homestyle Noodles ingredients reads each row once', () {
+    // Held close, so rows came in at several heights and some were cut off
+    // at the edge of the picture; the address sits under the list.
+    final page = LivePageReader();
+    final watch = LiveColumnWatch();
+    var stoppedAt = -1;
+    final frames = soupCan('live_scan_soup_can_homestyle_ingredients_2');
+    for (final (index, frame) in frames.indexed) {
+      page.add(frame);
+      if (stoppedAt < 0 && watch.add(page.columnOf(LivePageReader.ingredientsHeading))) stoppedAt = index;
+    }
+    final column = page.columnFrom(LivePageReader.ingredientsHeading)!;
+    printOnFailure(column);
+    final rows = column.split('\n');
+    expect(rows.first, 'Ingredients: Chicken Broth, Carrots,');
+    expect(rows.last, 'WHEAT INGREDIENTS.');
+    var at = -1;
+    for (final start in ['Noodle (semolina', 'white"), Celery', 'Contains less than 2%', 'Salt, Water',
+        'Sugar, Cream', 'Chloride, Soy', 'Extract, Natural', 'Onion Powder', 'Concentrate, Soy',
+        'Roasted Garlic', 'Parsley', 'Butter, Guar', 'CONTAINS EGG']) {
+      final matching = [for (final (index, row) in rows.indexed) if (row.startsWith(start)) index];
+      expect(matching, hasLength(1), reason: start);
+      expect(matching.single, greaterThan(at), reason: '$start out of order');
+      at = matching.single;
+    }
+    for (final other in ['DISTRIBUTED', 'MINNEAPOLIS', 'NOT USE', 'Celery, Modified Fo\n']) {
+      expect(column, isNot(contains(other)));
+    }
+    // It may stop by itself only once the allergen sentence has been read.
+    if (stoppedAt >= 0) {
+      final early = LivePageReader();
+      for (final frame in frames.take(stoppedAt + 1)) {
+        early.add(frame);
+      }
+      expect(early.columnFrom(LivePageReader.ingredientsHeading), endsWith('WHEAT INGREDIENTS.'));
+    }
+    final statements = PantryLabelReport.statementLines(page.lines, skip: column);
+    expect(statements.where((line) => line.startsWith('CAUTION')), hasLength(1));
+  });
 }

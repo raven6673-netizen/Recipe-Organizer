@@ -455,7 +455,7 @@ class LivePageReader {
   // "DIST. BY", misread as "LST. BY" or "UST. BY", or an address line
   // ("INC, MINNEAPOLIS, MN 55440").
   static final _distributor = RegExp(
-    r'^\W*(?:dist|dst|distributed|manufactured for|mfd)\b|^\W*\w{0,4}[.,]?\s*by\s+[A-Z]{3,}|\binc\b[.,]|\b[A-Z]{2}\s+\d{5}\b',
+    r'^\W*(?:dist|dst|distributed|manufactured for|mfd)\b|\bdistributed\s+by\b|^\W*\w{0,4}[.,]?\s*by\s+[A-Z]{3,}|\binc\b[.,]|\b[A-Z]{2}\s+\d{5}\b',
     caseSensitive: false,
   );
 
@@ -501,13 +501,14 @@ class LivePageReader {
     final picked = [start];
     // The row that ended the allergen sentence: other reads of that row
     // ("RFS9TE WHEAT INGREDIENTS." and "WHEAT INGREDIENTS.") still count.
-    LiveResultLine? lastRow;
+    LiveResultLine? lastRow, address;
     for (final line in all) {
       if (identical(line, start) || line.box.top < start.box.top) continue;
       if (lastRow != null) {
         if (line.box.top > lastRow.box.bottom + height) break;
-        final sameWords = _covers(line.text, lastRow.text) || _covers(lastRow.text, line.text);
-        if (line.box.verticalOverlap(lastRow.box) < 0.5 && !sameWords) continue;
+        // Only other reads of that row: the panel beside the list carries
+        // on at the same height ("DO NOT USE IF TAB IS LIFTED").
+        if (!_covers(line.text, lastRow.text) && !_covers(lastRow.text, line.text)) continue;
       }
       // A line can start a little left of the column when the panel beside
       // it bled in ("SOURCES Buttermilk, Butter"), as long as it runs on
@@ -520,8 +521,18 @@ class LivePageReader {
         ended = true;
         break;
       }
-      // The distributor's address follows the list, not part of it.
+      // The distributor's address follows the list, not part of it. Beside
+      // the list it is the next panel, at the same height as the end of the
+      // list.
       if (_distributor.hasMatch(line.text)) {
+        if (!aligned(line)) continue;
+        // The list's last row can be logged at the address's height
+        // ("SALES DISTRIBUTED BY" beside "WHEAT INGREDIENTS."): it ends
+        // once the reading is past that row.
+        address ??= line;
+        continue;
+      }
+      if (address != null && line.box.top > address.box.bottom - 0.3 * height) {
         ended = true;
         break;
       }
@@ -559,7 +570,10 @@ class LivePageReader {
     // Celery, Cooked White"): keep the confirmed one, then the one that
     // stays inside the column (no "Serving size" from the next panel),
     // then the fuller one.
-    final rights = [for (final line in picked) line.box.right]..sort();
+    // The column's right edge from its full rows: cut-off pieces
+    // ("Cooked", "soked") would pull it in and push whole rows outside.
+    final full = [for (final line in picked) if (line.settled && _bareWords(line.text).length >= 3) line];
+    final rights = [for (final line in full.length >= 3 ? full : picked) line.box.right]..sort();
     final edge = rights[rights.length ~/ 2] + 0.08;
     int rank(LiveResultLine line) => (line.settled ? 4 : 0) + (line.box.right <= edge ? 2 : 0);
     final doubled = <LiveResultLine>{};
@@ -594,10 +608,19 @@ class LivePageReader {
         // ("Coked White Chicken Meat, Egg" under "Cooked White Chicken
         // Meat, Egg"): the read inside the column wins.
         final gap = math.max(a.box.top, b.box.top) - math.min(a.box.bottom, b.box.bottom);
+        // Two rows of a list next to each other never start with the same
+        // two words ("Salt, Water, Maltodextin, Chidenht" under "Salt,
+        // Water, Maltodextrin, Chicken Fat,").
+        bool sameStart() {
+          final x = _bareWords(a.text), y = _bareWords(b.text);
+          if (x.length < 2 || y.length < 2) return false;
+          return LiveText.similarity(x[0], y[0]) >= 0.75 && LiveText.similarity(x[1], y[1]) >= 0.75;
+        }
+
         if (!scrap &&
             overlap < 0.4 &&
             gap <= 2 * height &&
-            LiveText.similarity(LiveText.key(a.text), LiveText.key(b.text)) >= 0.8) {
+            (LiveText.similarity(LiveText.key(a.text), LiveText.key(b.text)) >= 0.8 || sameStart())) {
           final first = rank(a), second = rank(b);
           final loser = identical(a, start)
               ? b
@@ -609,7 +632,7 @@ class LivePageReader {
           doubled.add(loser);
           continue;
         }
-        if (!scrap && (overlap < 0.4 || !_related(a.text, b.text))) continue;
+        if (!scrap && (overlap < 0.4 || !(_related(a.text, b.text) || sameStart()))) continue;
         // The heading line is never the one dropped.
         if (identical(a, start) || identical(b, start)) {
           doubled.add(identical(a, start) ? b : a);
@@ -639,6 +662,18 @@ class LivePageReader {
     // Cooked White"): it starts like that row and shares half its words.
     bool stray(LiveResultLine line) {
       if (line.settled) return false;
+      // A rougher read whose words all sit in a confirmed row beside it
+      // ("e , Celery, Modified Fo" by "white\"), Celery, Modified Food
+      // Starch.").
+      if (picked.any((row) =>
+          !identical(row, line) &&
+          row.settled &&
+          row.text.length > line.text.length &&
+          (row.box.verticalOverlap(line.box) >= 0.3 ||
+              math.max(row.box.top, line.box.top) - math.min(row.box.bottom, line.box.bottom) <= 2 * height) &&
+          _covers(row.text, [for (final word in _bareWords(line.text)) if (word.length > 1) word].join(' ')))) {
+        return true;
+      }
       final words = _bareWords(line.text);
       if (words.isEmpty) return false;
       bool same(String a, String b) => LiveText.similarity(a, b) >= 0.75 || (b.length > a.length && b.startsWith(a));
