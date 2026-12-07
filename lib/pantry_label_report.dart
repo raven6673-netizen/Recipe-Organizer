@@ -61,7 +61,9 @@ class PantryLabelReport {
 
   // "Contains: milk, egg" but not "Contains less than 2% of".
   static final _contains = RegExp(
-    r'\bcontains?\s*[:;]?\s*(?!less\b|2\s*%|\d|one or more\b|no\b|none\b)([^.]+)',
+    // The check sits before the spaces: after them, "\s*" could match
+    // nothing and let " less than 2%" through.
+    r'\bcontains?\b(?!\s*[:;]?\s*(?:less\b|2\s*%|\d|one or more\b|no\b|none\b))\s*[:;]?\s*([^.]+)',
     caseSensitive: false,
   );
   static final _mayContain = RegExp(

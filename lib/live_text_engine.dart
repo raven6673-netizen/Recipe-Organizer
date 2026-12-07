@@ -415,8 +415,24 @@ class LivePageReader {
   }
 
   /// Words without punctuation: "Cream,Serving" is two words, "Oil," is "oil".
-  static List<String> _bareWords(String text) =>
-      text.toLowerCase().split(RegExp(r'[^a-z0-9%]+')).where((word) => word.isNotEmpty).toList();
+  static List<String> _bareWords(String text) => text
+      .toLowerCase()
+      .split(RegExp(r'[^a-z0-9%]+'))
+      .where((word) => word.isNotEmpty)
+      .toList();
+
+  /// Accents misread onto plain letters ("Natúral", "Maltodextín").
+  static String _plain(String text) {
+    text = text.toLowerCase();
+    const from = 'àáâäãåèéêëìíîïòóôöõùúûüñçő', to = 'aaaaaaeeeeiiiiooooouuuuncoo';
+    final out = StringBuffer();
+    for (final rune in text.runes) {
+      final char = String.fromCharCode(rune);
+      final index = from.indexOf(char);
+      out.write(index < 0 ? char : to[index]);
+    }
+    return out.toString();
+  }
 
   /// Whether the shorter reading's words appear in the other.
   static bool _related(String a, String b) {
@@ -473,24 +489,23 @@ class LivePageReader {
     // A heading read at the edge of the picture as the camera panned
     // ("Ingredlents: Chlc.") sits apart from the list: the heading is the
     // one with the most confirmed lines under it.
-    ({String text, int lines, int confirmed, bool complete})? best;
-    LiveResultLine? bestStart;
-    for (final start in all.where((line) => heading.hasMatch(line.text))) {
-      final column = _columnUnder(start, all);
-      if (best == null ||
-          // A heading read often enough to trust comes first.
-          (start.settled && !bestStart!.settled) ||
-          (start.settled == bestStart!.settled && column.confirmed > best.confirmed) ||
-          (start.settled == bestStart.settled &&
-              column.confirmed == best.confirmed &&
-              (column.lines > best.lines ||
-                  // The fuller read of the heading row.
-                  (column.lines == best.lines && start.text.length > bestStart.text.length)))) {
-        best = column;
-        bestStart = start;
-      }
-    }
-    return best;
+    final candidates = [
+      for (final start in all.where((line) => heading.hasMatch(line.text))) (start: start, column: _columnUnder(start, all)),
+    ];
+    if (candidates.isEmpty) return null;
+    // Among settled headings with about the most confirmed lines under
+    // them, the fullest read of the heading row.
+    final settled = candidates.where((candidate) => candidate.start.settled).toList();
+    final pool = settled.isNotEmpty ? settled : candidates;
+    final most = pool.map((candidate) => candidate.column.confirmed).reduce(math.max);
+    final close = [for (final candidate in pool) if (candidate.column.confirmed >= most - 2) candidate];
+    close.sort((a, b) {
+      final words = _bareWords(b.start.text).length.compareTo(_bareWords(a.start.text).length);
+      if (words != 0) return words;
+      final confirmed = b.column.confirmed.compareTo(a.column.confirmed);
+      return confirmed != 0 ? confirmed : b.column.lines.compareTo(a.column.lines);
+    });
+    return close.first.column;
   }
 
   ({String text, int lines, int confirmed, bool complete}) _columnUnder(
@@ -553,6 +568,7 @@ class LivePageReader {
           .hasMatch(line.text)) {
         return false;
       }
+      // Bare words: "te')," is the end of "white\"),".
       final words = LiveText.key(line.text).split(' ');
       return words.length <= 3 &&
           picked.any((other) {
@@ -685,9 +701,30 @@ class LivePageReader {
       });
     }
 
+    // A second read that starts partway along a row beside it and runs on
+    // past it ("Natural Flavor, Whey Powder, Calora" by "Extract, Natural
+    // Flavor, Whey Powder,"), or a scrap with no real word ("te'),").
+    bool partOfRow(LiveResultLine line) {
+      final words = _bareWords(_plain(line.text));
+      if (!words.any((word) => word.length >= 3)) return true;
+      if (words.length < 3) return false;
+      bool same(String a, String b) => LiveText.similarity(a, b) >= 0.75;
+      return picked.any((row) {
+        if (identical(row, line) || doubled.contains(row)) return false;
+        final near = row.box.verticalOverlap(line.box) >= 0.3 ||
+            math.max(row.box.top, line.box.top) - math.min(row.box.bottom, line.box.bottom) <= height;
+        if (!near) return false;
+        final others = _bareWords(_plain(row.text));
+        if (others.length < 3 || same(words.first, others.first)) return false;
+        final startsInside = others.skip(1).any((other) => same(words.first, other));
+        final shared = words.where((word) => others.any((other) => same(word, other))).length;
+        return startsInside && shared * 3 >= words.length * 2;
+      });
+    }
+
     final kept = [
       for (final line in picked)
-        if (identical(line, start) || (!echo(line) && !doubled.contains(line) && !stray(line))) line,
+        if (identical(line, start) || (!echo(line) && !doubled.contains(line) && !stray(line) && !partOfRow(line))) line,
     ];
     final confirmed = kept.where((line) => line.settled).length;
     return (

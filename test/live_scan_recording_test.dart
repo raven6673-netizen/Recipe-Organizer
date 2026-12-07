@@ -372,4 +372,37 @@ void main() {
     final statements = PantryLabelReport.statementLines(page.lines, skip: column);
     expect(statements.where((line) => line.startsWith('CAUTION')), hasLength(1));
   });
+
+  test('a third Homestyle Noodles scan, held further back, reads every row whole', () {
+    final page = LivePageReader();
+    for (final frame in soupCan('live_scan_soup_can_homestyle_ingredients_3')) {
+      page.add(frame);
+    }
+    final column = page.columnFrom(LivePageReader.ingredientsHeading)!;
+    printOnFailure(column);
+    expect(column.split('\n'), [
+      'Ingredients: Chicken Broth, Carrots,',
+      'Cooked White Chicken Meat, Egg',
+      'Noodle (semolina wheat, egg egg',
+      'white"), Celery, Modified Food Starch.',
+      'Contains less than 2% of: Soybean Oil,',
+      'Salt, Water, Maltodextrin, Chicken Fat,',
+      'Sugar, Cream, Flavoring, Potassium',
+      'Chloride, Soy Protein Concentrate, Yeast',
+      'Extract, Natural Flavor, Whey Powder,',
+      'Onion Powder, Whey Protein',
+      'Concentrate, Soy Protein Isolate,',
+      'Roasted Garlic Sodium Phosphate,',
+      'Parsley, Spice, Chickent, Buttermilk',
+      'Butter, Guar Gum, Beta Carotene (cOl0',
+      'CONTAINS EGG, MILK, SOY AND',
+      'WHEAT INGREDIENTS',
+    ]);
+  });
+
+  test('"Contains less than 2% of" is not the allergen statement, however it is cut', () {
+    final report = PantryLabelReport.of(
+        ingredients: 'Starch. Contains less than 2% of: Soybean Oil, Whey, Buttermilk (color) CONTAINS EGG, WHEAT INGREDIENTS');
+    expect([for (final allergen in report.allergens) if (allergen.stated) allergen.name], ['Egg', 'Wheat']);
+  });
 }
